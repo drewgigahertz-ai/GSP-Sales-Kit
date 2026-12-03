@@ -118,9 +118,12 @@
     #history .h-empty { padding: 18px; text-align: center; color: var(--muted); font-size: 12.5px; }
     .meta .lbl { color: #333; }
     .meta .date { text-align: right; }
-    input.plain, textarea.plain { border: 0; border-bottom: 1px dashed transparent; background: transparent; font: inherit; color: inherit; padding: 1px 2px; width: 100%; outline: none; }
-    input.plain:hover, textarea.plain:hover { border-bottom-color: #cbd5e1; }
-    input.plain:focus, textarea.plain:focus { border-bottom-color: var(--blue); background: #f5f8ff; }
+    /* Every field staff can type in on the quotation shows as a light yellow box with a dashed line under it, the same as
+       Remarks, so it stands out from the printed text. On paper and in saved images it is plain text (see .capturing and print). */
+    input.plain, textarea.plain { border: 0; border-bottom: 1.5px dashed #d4a72c; border-radius: 4px 4px 0 0; background: #fff8db; font: inherit; color: inherit; padding: 1px 4px; width: 100%; outline: none; }
+    input.plain::placeholder, textarea.plain::placeholder { color: #a8916a; font-weight: 500; }
+    input.plain:hover, textarea.plain:hover { border-bottom-color: #b7791f; background: #fff3c4; }
+    input.plain:focus, textarea.plain:focus { border-bottom: 1.5px solid var(--blue); background: #f5f8ff; }
     .meta .strong input { font-weight: 800; font-size: 13.5px; }
     .meta .date input { font-weight: 800; font-size: 13.5px; text-align: right; }
     .intro { margin: 18px 0 10px; }
@@ -135,6 +138,14 @@
     /* Desktops, mobiles and accessories: their key selling points (NON-LAPTOP KSP), a bold title and its description. */
     table.q td.specs li.ksp b { display: block; font-weight: 700; }
     table.q td.specs li.ksp span { display: block; color: #475569; }
+    /* The specs can be edited on the quotation (yellow like the other fields); on paper and in images they are plain. */
+    table.q td.specs ul.spec-edit { padding: 2px 4px 2px 16px; border-bottom: 1.5px dashed #d4a72c; border-radius: 4px 4px 0 0; background: #fff8db; outline: none; min-height: 18px; cursor: text; }
+    table.q td.specs ul.spec-edit:hover { border-bottom-color: #b7791f; background: #fff3c4; }
+    table.q td.specs ul.spec-edit:focus { border-bottom: 1.5px solid var(--blue); background: #f5f8ff; }
+    .capturing table.q td.specs ul.spec-edit { border-bottom-color: transparent !important; background: transparent !important; }
+    @media print { table.q td.specs ul.spec-edit { border-bottom-color: transparent !important; background: transparent !important; } }
+    .spec-reset { margin-top: 3px; padding: 1px 7px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #475569; font: 600 10px inherit; font-family: inherit; cursor: pointer; }
+    .spec-reset:hover { border-color: var(--blue); color: var(--blue); }
     table.q th.c-price { width: 120px; } table.q th.c-qty { width: 115px; } table.q th.c-total { width: 120px; }
     table.q td.deal { vertical-align: top; padding: 0 4px 6px; }
     table.q .deal-row { display: grid; grid-template-columns: 120px 115px 1fr; align-items: center; min-height: 92px; }
@@ -161,9 +172,11 @@
     /* Remarks under the total: typed on the quotation, printed as plain text; left out of the PDF and print when empty. */
     .remarks { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; font-size: 12px; }
     .remarks .lbl { font-weight: 800; padding-top: 3px; white-space: nowrap; }
-    .remarks textarea { flex: 1; min-height: 24px; padding: 3px 6px; border: 1px dashed #cbd5e1; border-radius: 6px; background: #fffdf5;
+    .remarks textarea { flex: 1; min-height: 24px; padding: 3px 6px; border: 1.5px dashed #d4a72c; border-radius: 6px; background: #fff8db;
       color: inherit; font: inherit; font-size: 12px; line-height: 1.45; resize: none; overflow: hidden; }
-    .remarks textarea:focus { outline: none; border-color: #1d4ed8; background: #fff; }
+    .remarks textarea:hover { border-color: #b7791f; background: #fff3c4; }
+    .remarks textarea:focus { outline: none; border: 1.5px solid #1d4ed8; background: #f5f8ff; }
+    .remarks textarea::placeholder { color: #a8916a; }
     body.capturing .remarks textarea { border-color: transparent; background: transparent; }
     body.capturing .remarks.is-empty { display: none; }
     @media print { .remarks textarea { border-color: transparent; background: transparent; } .remarks.is-empty { display: none; } }
@@ -290,7 +303,7 @@
     /* an empty QR box only reminds staff on screen; on paper the space stays blank */
     .capturing .qr-empty { visibility: hidden; }
     @media print { .qr-empty { visibility: hidden; } }
-    .capturing input.plain { border-bottom-color: transparent !important; background: transparent !important; }
+    .capturing input.plain, .capturing textarea.plain { border-bottom-color: transparent !important; background: transparent !important; }
 
     @media print {
       @page { size: A4; margin: 0; }
@@ -299,7 +312,7 @@
       #bar, .quick, .no-print, .hint, .rm { display: none !important; }
       #page { padding: 0; }
       #sheet { box-shadow: none; }
-      input.plain { border-bottom-color: transparent !important; }
+      input.plain, textarea.plain { border-bottom-color: transparent !important; background: transparent !important; }
       /* printing a long quotation: pages break between rows and lines, never through them */
       tr, .notes p, .notes .row, .grand, .sign { break-inside: avoid; }
     }
@@ -596,7 +609,14 @@
 
   function renderHeader() {
     var d = details();
-    picture(data.logos.blue || data.logos.header).then(function (src) { if (src) el("logo").src = src; });
+    // The branch's own logo (LOGO sheet), like the flyer; the blue Gigahertz logo when the branch has none.
+    var logoUrl = branchValue("logo") || data.logos.blue || data.logos.header;
+    renderHeader.logo = logoUrl;
+    picture(logoUrl).then(function (src) {
+      if (renderHeader.logo !== logoUrl) return; // another branch was chosen meanwhile
+      if (src) el("logo").src = src;
+      else if (logoUrl !== data.logos.blue) picture(data.logos.blue || data.logos.header).then(function (s) { if (s && renderHeader.logo === logoUrl) el("logo").src = s; });
+    });
     el("addr").textContent = d.address || "";
     if (!d.address) el("addr").innerHTML = '<span class="hint">No address for ' + esc(branch() || "this branch") + " in the LOGO sheet</span>";
     Array.prototype.forEach.call(document.querySelectorAll(".detail[data-f]"), function (span) {
@@ -1118,9 +1138,14 @@
       return '<tr class="line-tools' + (i === justAdded ? " just-added" : "") + '" data-i="' + i + '">'
         + '<td class="model" style="position:relative"><button class="rm no-print" data-rm="' + i + '" title="Remove this laptop" aria-label="Remove">&times;</button>'
         + esc(laptop.model) + (laptop.partNumber ? "<br>(" + esc(laptop.partNumber) + ")" : "") + stockNote(product) + "</td>"
-        + '<td class="specs"><ul>' + (laptop.ksp && laptop.ksp.length
+        + '<td class="specs"><ul class="spec-edit" contenteditable="true" spellcheck="false" data-k="specs" data-i="' + i + '" title="Click to edit the specs. Enter adds a new line." aria-label="Specs">'
+        + (Array.isArray(line.specs)
+          ? (line.specs.length ? line.specs.map(function (s) { return "<li>" + esc(s) + "</li>"; }).join("") : "<li></li>")
+          : laptop.ksp && laptop.ksp.length
           ? laptop.ksp.map(function (k) { return '<li class="ksp"><b>' + esc(k.title) + "</b>" + (k.text ? "<span>" + esc(k.text) + "</span>" : "") + "</li>"; }).join("")
-          : specs.length ? specs.map(function (s) { return "<li>" + esc(s) + "</li>"; }).join("") : "<li>" + esc(line.code) + "</li>") + "</ul>" + changeNote(line, product, i) + "</td>"
+          : specs.length ? specs.map(function (s) { return "<li>" + esc(s) + "</li>"; }).join("") : "<li>" + esc(line.code) + "</li>") + "</ul>"
+        + (Array.isArray(line.specs) ? '<button type="button" class="spec-reset no-print" data-specreset="' + i + '" title="Put back the specs from the price list">↺ Sheet specs</button>' : "")
+        + changeNote(line, product, i) + "</td>"
         + '<td class="deal" colspan="3"><div class="deal-row">'
         + '<div class="price-cell' + (deal.off ? " has-disc" : "") + '" data-cell="' + i + '">'
         + '<span class="pc-lbl first only-disc">Regular price</span>'
@@ -1200,6 +1225,17 @@
     else if (k === "price") draft.lines[i].price = toNumber(t.value);
     else if (k === "freebie") draft.lines[i].freebie = t.value;
     else if (k === "discount") draft.lines[i].discount = t.value;
+    else if (k === "specs") {
+      // Edited specs belong to this line only: one text per bullet (a desktop's bold title and description become one
+      // line, "Title - description"). They are kept with the quotation and in History.
+      draft.lines[i].specs = Array.prototype.slice.call(t.querySelectorAll("li")).map(function (li) {
+        var b = li.querySelector("b"), title = b ? b.textContent.trim() : "", rest = li.textContent.slice(b ? b.textContent.length : 0).trim();
+        return (b ? [title, rest].filter(Boolean).join(" - ") : li.textContent).replace(/\s+/g, " ").trim();
+      }).filter(Boolean);
+      if (!t.querySelector("li")) t.innerHTML = "<li></li>";
+      saveDraft();
+      return;
+    }
     updateLine(i);
     saveDraft();
     renderTotal();
@@ -1238,6 +1274,13 @@
       saveDraft();
     }
   });
+  // Pasting into the specs keeps only the text (no colours or fonts from where it was copied).
+  el("sheet").addEventListener("paste", function (e) {
+    if (!e.target.closest || !e.target.closest("ul.spec-edit")) return;
+    e.preventDefault();
+    var text = (e.clipboardData || window.clipboardData).getData("text/plain") || "";
+    document.execCommand("insertText", false, text);
+  });
   el("sheet").addEventListener("click", function (e) {
     if (!inLines(e.target)) return;
     var clear = e.target.closest("[data-clear]");
@@ -1246,6 +1289,14 @@
       if (draft.lines[ci]) draft.lines[ci].discount = "";
       if (input) input.value = "";
       saveDraft(); updateLine(Number(ci)); renderTotal();
+      return;
+    }
+    var specReset = e.target.closest("[data-specreset]");
+    if (specReset) {
+      var sl = draft.lines[specReset.getAttribute("data-specreset")];
+      if (sl) delete sl.specs;
+      saveDraft();
+      renderLines();
       return;
     }
     // "Use the price list's": the line takes the price matrix's current price (and promo) again.

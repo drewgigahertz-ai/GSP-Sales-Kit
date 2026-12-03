@@ -228,8 +228,14 @@
   window.fitQuotationFrame = function () {
     const target = frame();
     if (!target || !target.offsetParent) return;
-    const top = target.getBoundingClientRect().top;
-    target.style.height = `${Math.max(420, window.innerHeight - top - 16)}px`;
+    // Measured from the top of the page (not where it is scrolled to), so the frame is never taller than the window
+    // and the page around it does not scroll too (the wheel would then stop at the frame's end).
+    const scroller = document.documentElement.classList.contains('is-desktop-app') ? document.body : document.scrollingElement;
+    const top = target.getBoundingClientRect().top + (scroller ? scroller.scrollTop : 0);
+    // Leave the page's bottom padding below it, so the page itself has nothing left to scroll.
+    const box = target.closest('.main-content');
+    const gap = box ? parseFloat(getComputedStyle(box).paddingBottom) || 0 : 16;
+    target.style.height = `${Math.max(420, Math.floor(window.innerHeight - top - gap))}px`;
   };
   window.addEventListener('resize', window.fitQuotationFrame);
 

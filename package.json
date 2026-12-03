@@ -1,6 +1,6 @@
 {
   "name": "saleskit-desktop",
-  "version": "1.0.49",
+  "version": "1.0.55",
   "private": true,
   "description": "Gigahertz Sales Tools desktop application",
   "main": "electron/main.js",
@@ -73,6 +73,7 @@
       "flyer-customer.js",
       "reco-customer.js",
       "reco-alternatives.js",
+      "reco-all-laptops.js",
       "stock-as-of.js",
       "reco-refresh-guard.js",
       "reco-clear.js",

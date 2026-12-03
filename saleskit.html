@@ -67,8 +67,14 @@
       --ghz-grid-soft: #b6c2d3;
     }
 
+    /* Scrolling is not smooth (Bootstrap turns it on): smooth scrolling turned every scroll the page sets itself
+       (keeping a list where it was, a redraw) into an animation that fought the mouse wheel. Back to top still
+       scrolls smoothly. */
+    html, body {
+      scroll-behavior: auto !important;
+    }
+
     html {
-      scroll-behavior: smooth;
       scrollbar-color: #9fb0c9 transparent;
     }
 
@@ -2668,7 +2674,6 @@
       margin-top: 0;
       border-top: var(--app-titlebar-height) solid transparent;
       overflow-y: auto;
-      scroll-behavior: smooth;
     }
 
     .is-desktop-app .app-titlebar {
@@ -6470,13 +6475,16 @@
           const branchName = isBranch ? selectedLocation : 'All Branches';
           // How the laptop was picked (reco-alternatives.js pickNote): the branch's own pick, its alternative (the
           // pick has no stock here), another branch's pick for this segment, or none of them.
-          const note = isBranch && window.RecoAlternatives && RecoAlternatives.pickNote ? RecoAlternatives.pickNote(tier, prod) : { kind: 'main', missing: '' };
+          // A laptop picked from the "No stock" part of the list (reco-all-laptops.js) says so instead.
+          const note = stock <= 0 ? { kind: 'nostock', missing: '' }
+            : isBranch && window.RecoAlternatives && RecoAlternatives.pickNote ? RecoAlternatives.pickNote(tier, prod) : { kind: 'main', missing: '' };
           const outOfStock = note.missing ? `${note.missing} has no stock at ${branchName}` : '';
           const BADGES = {
             main: ['bg-success', 'bi-check-circle-fill', `${branchName} ${tierName} Reco Table Selection`, ''],
             alternative: ['bg-primary', 'bi-arrow-repeat', `${branchName} ${tierName} Alternative`, outOfStock],
             segment: ['bg-warning text-dark', 'bi-shuffle', `${tierName} pick of other branches`, outOfStock || `No ${tierName} pick in stock at ${branchName}`],
-            other: ['bg-danger', 'bi-exclamation-triangle-fill', `Not a Reco Table pick: most stock at ${branchName}`, outOfStock || `No ${tierName} pick in stock at ${branchName}`]
+            other: ['bg-danger', 'bi-exclamation-triangle-fill', `Not a Reco Table pick: most stock at ${branchName}`, outOfStock || `No ${tierName} pick in stock at ${branchName}`],
+            nostock: ['bg-secondary', 'bi-box-seam', `No stock at ${branchName}`, isBranch ? 'Picked from the "No stock" list: check another branch or HO before offering it' : 'Picked from the "No stock" list']
           };
           const [tone, icon, label, why] = BADGES[note.kind] || BADGES.main;
           stockBadgeEl.innerHTML = `
@@ -6523,9 +6531,12 @@
       const listEl = document.getElementById(tier + 'ProductList');
       if (!listEl) return;
 
+      // Every word typed must be in the laptop's name or SKU, in any order ("legion 83jj", "legion 5 rtx4060").
+      const words = query.split(/\s+/).filter(Boolean);
+      const hasWords = (text) => words.every(word => text.includes(word));
       const standardItems = listEl.querySelectorAll('.custom-dropdown-item:not(.sheet-extra-item)');
       standardItems.forEach(it => {
-        const matches = !query || it.textContent.toLowerCase().includes(query);
+        const matches = !query || hasWords(it.textContent.toLowerCase());
         setSearchMatch(it, matches);
       });
       // The "No stock" heading shows while a laptop under it is shown.
@@ -6545,7 +6556,7 @@
           const sku = (l.sku || '').toLowerCase();
           const title = (l.title || '').toLowerCase();
           const clean = (l.cleanSku || '').toLowerCase();
-          const matches = sku.includes(query) || title.includes(query) || clean.includes(query);
+          const matches = hasWords(`${sku} ${title} ${clean}`);
           if (!matches) return false;
           if (isBranch && getLaptopStock(l, selectedLocation) <= 0) return false;
           return !currentSkus.has(sku);
@@ -9547,6 +9558,20 @@
       scroller.addEventListener('scroll', update, { passive: true });
       button.addEventListener('click', () => scroller.scrollTo({ top: 0, behavior: 'smooth' }));
       update();
+    })();
+  </script>
+  <script>
+    // When the header changes height (the laptop SKU, the daily check chip or a narrower window wraps it), the open
+    // Banner / Flyers / Quotation / Pricing Matrix frame is fitted to the window again (each fit skips a hidden frame).
+    (function () {
+      const header = document.querySelector('.header-bar');
+      if (!header || typeof ResizeObserver !== 'function') return;
+      let pending = 0;
+      new ResizeObserver(() => {
+        cancelAnimationFrame(pending);
+        pending = requestAnimationFrame(() => ['fitBannerFrame', 'fitFlyerFrame', 'fitQuotationFrame', 'fitPricingFrame']
+          .forEach((name) => { if (typeof window[name] === 'function') window[name](); }));
+      }).observe(header);
     })();
   </script>
   <!-- Reco Table: Customer name, passed to the Flyers tab with the segment, laptops and applications. -->

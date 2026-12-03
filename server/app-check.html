@@ -307,10 +307,6 @@ code{background:var(--ghz-soft);padding:1px 5px;border-radius:5px;font-size:.85e
       <table><thead><tr><th>Branch</th><th>Laptop</th><th>Daily check</th><th>App tests</th></tr></thead><tbody id="todayRows"></tbody></table>
     </div>
 
-    <div class="panel list" style="margin-bottom:16px">
-      <div class="mon-head"><h2 class="section-title">Latest checks</h2><span class="section-sub">Newest first</span></div>
-      <table><thead><tr><th>When</th><th>Check</th><th>Branch</th><th>Laptop</th><th>Status</th><th>Banner</th><th>Desktop</th><th>Apps</th><th>Wi-Fi</th></tr></thead><tbody id="checkRows"></tbody></table>
-    </div>
 
     <div class="panel">
       <div class="mon-head"><h2 class="section-title">Export CSV</h2><span class="section-sub">Every scheduled and manual check and test, one row each, with a column per app, for Excel (the same file as Export CSV on the History tab)</span></div>
@@ -329,12 +325,13 @@ code{background:var(--ghz-soft);padding:1px 5px;border-radius:5px;font-size:.85e
     <div class="toolbar">
       <div class="toolbar-left">
         <label class="field">Branch <select class="branch-filter" id="hBranch"><option value="">All branches</option></select></label>
+        <label class="field">Check <select id="hType"><option value="">All checks</option><option value="daily">Daily check</option><option value="apps">App tests (scheduled)</option><option value="manual">Manual app tests</option></select></label>
         <label class="field">Result <select id="hResult"><option value="">All</option><option value="PASS">PASS</option><option value="CHECK">CHECK</option></select></label>
       </div>
       <div class="toolbar-right"><button class="btn light" id="download" title="Every scheduled and manual check and test, one row each with a column per app (the same file as Export CSV on the Schedules tab). Follows the Branch and Result filters.">Export CSV</button><button class="btn danger" id="clearBtn">Clear history</button></div>
     </div>
-    <div class="panel list"><table><thead id="hhead"></thead><tbody id="hist"></tbody></table><div class="empty" id="hempty">No finished tests yet.</div></div>
-    <div class="legend">Click a test to see each app's message.</div>
+    <div class="panel list"><table><thead id="hhead"></thead><tbody id="hist"></tbody></table><div class="empty" id="hempty">No checks or tests yet.</div></div>
+    <div class="legend">Every scheduled check (daily check, app tests) and every manual test from the Laptops tab, newest first: the same rows as Export CSV. Run test on the Laptops tab runs the same check as the schedules (banner, desktop, then the apps; laptops older than Sales Tools 1.0.43 only test the apps). Click a row with app tests to see each app's message.</div>
     <div class="path" id="dir"></div>
   </section>
 </main>
@@ -594,28 +591,63 @@ $('branch').addEventListener('change',renderLaptops);
 $('search').addEventListener('input',renderLaptops);
 
 // ---- history ----
-function renderHistory(){
-  const b=$('hBranch').value,res=$('hResult').value;
-  // Newest first by when the test ran (results kept on a laptop while offline arrive late).
-  const hist=state.history.filter(h=>(!b||h.branch===b)&&(!res||(pass(h)?'PASS':'CHECK')===res)).sort((x,y)=>Date.parse(y.time)-Date.parse(x.time));
-  const checks=state.history.filter(h=>!pass(h)&&Date.now()-Date.parse(h.time)<86400000).length;
-  $('countCheck').textContent=checks;$('countCheck').hidden=!checks;$('countCheck').title='Tests needing a check in the last 24 hours';
-  const apps=appColumns(hist),cols=5+apps.length;
-  $('hhead').innerHTML=`<tr><th>Started</th><th>Branch</th><th>Laptop</th>${apps.map(a=>`<th class="c-app">${esc(a)}</th>`).join('')}<th>Test</th><th>Run time</th></tr>`;
-  $('hist').innerHTML=hist.map((h,i)=>{
-    const id=h.laptop+'|'+h.time,open=openHist.has(id);
-    const cell=a=>{const r=h.results.find(x=>x.target===a);return r?badge(r.status,r.detail)+(r.ms!==undefined?`<span class="dur">${dur(r.ms)}</span>`:''):'<span class="none">—</span>'};
-    return`<tr class="row${open?' open':''}" data-hist="${esc(id)}"><td style="white-space:nowrap" title="Finished ${esc(new Date(h.time).toLocaleString())}">${esc(when(h.startedAt||h.time))}</td><td class="c-branch"><span class="branch-name">${esc(h.branch||'—')}</span></td>
+// ---- history: every check and test, on the History tab ----
+// Scheduled checks (with the app test run each one started, when there is one) and manual tests (runs without a
+// job), newest first. Each row: { id, kind: 'daily' | 'apps' | 'manual', time, branch, laptop, results, ... }.
+const KIND_LABEL={daily:'Daily check',apps:'App tests',manual:'Manual test'};
+const BANNER={match:['ok','✓ Matches'],different:['bad','✗ Different laptop'],nosku:['none','No SKU'],unknown:['none','? Cannot tell'],nobanner:['warn','No banner on screen']};
+function historyRows(){
+  const runs=state.history||[],used=new Set(),rows=[];
+  for(const c of state.checks||[]){
+    // The app test run this check started (same laptop and job, within 3 hours): its app results, times and stop flags.
+    const run=runs.find(r=>!used.has(r)&&r.job===c.job&&r.laptop===c.laptop&&Math.abs(Date.parse(r.time)-Date.parse(c.time))<3*3600000);
+    if(run)used.add(run);
+    rows.push({id:'c|'+c.laptop+'|'+c.time,kind:c.job,trigger:c.trigger,time:(run&&run.startedAt)||c.time,branch:c.branch,laptop:c.laptop,sku:c.sku,make:c.make,model:c.model,
+      status:ST_LABEL[c.status]||c.status,statusCls:c.status,reason:c.reason,banner:c.banner,desktop:c.desktop,wifi:c.wifi,results:(run?run.results:c.apps)||[],note:c.appsNote,
+      durationMs:run&&run.durationMs});
+  }
+  for(const r of runs){
+    if(used.has(r))continue;
+    rows.push({id:'r|'+r.laptop+'|'+r.time,kind:r.job||'manual',time:r.startedAt||r.time,branch:r.branch,laptop:r.laptop,sku:r.sku,make:r.make,model:r.model,user:r.user,
+      status:r.stoppedOnLaptop?'Stopped on laptop':r.stoppedByAdmin?'Cancelled':'Done',statusCls:r.stoppedOnLaptop||r.stoppedByAdmin?'interrupted':'done',
+      results:r.results||[],durationMs:r.durationMs});
+  }
+  return rows.sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));
+}
+const rowResult=h=>h.results.length?(pass(h)?'PASS':'CHECK'):'';
+function historyTable(rows,head,body){
+  const apps=appColumns(rows),cols=10+apps.length,none='<span class="none">—</span>';
+  head.innerHTML=`<tr><th>When</th><th>Check</th><th>Branch</th><th>Laptop</th><th>Status</th><th>Banner</th><th>Desktop</th>${apps.map(a=>`<th class="c-app">${esc(a)}</th>`).join('')}<th>Test</th><th>Run time</th><th>Wi-Fi</th></tr>`;
+  body.innerHTML=rows.map(h=>{
+    const open=openHist.has(h.id)&&h.results.length,b=h.banner&&BANNER[h.banner.status],d=h.desktop,test=rowResult(h);
+    const cell=a=>{const r=h.results.find(x=>x.target===a);return r?badge(r.status,r.detail)+(r.ms!==undefined?`<span class="dur">${dur(r.ms)}</span>`:''):none};
+    return`<tr class="row${open?' open':''}"${h.results.length?` data-hist="${esc(h.id)}"`:''}><td style="white-space:nowrap">${esc(when(h.time))}</td>
+      <td>${esc(KIND_LABEL[h.kind]||h.kind)}${h.trigger==='now'?'<div class="sub">Run now</div>':''}</td>
+      <td class="c-branch"><span class="branch-name">${esc(h.branch||'—')}</span></td>
       <td><div class="laptop-name">${esc(nameOf(h))}</div><div class="sub">${esc([h.sku&&device(h),h.laptop,h.user].filter(Boolean).join(' · '))}</div></td>
+      <td><span class="status s-${esc(h.statusCls)}">${esc(h.status)}</span>${h.reason?`<div class="sub" style="white-space:normal">${esc(h.reason)}</div>`:''}</td>
+      <td>${b?`<span class="check ${b[0]}" title="${esc(h.banner.item||'')}">${b[1]}</span>`:none}</td>
+      <td>${d?(d.status==='ok'?'<span class="check ok">✓ Correct</span>':d.status==='check'?`<span class="check bad" title="${esc([d.extra.length&&'Not allowed: '+d.extra.join(', '),d.missing.length&&'Missing: '+d.missing.join(', ')].filter(Boolean).join('\n'))}">✗ Not correct</span>`:'<span class="none">Not reported</span>'):none}</td>
       ${apps.map(a=>`<td class="c-app">${cell(a)}</td>`).join('')}
-      <td>${badge(pass(h)?'PASS':'CHECK')}${h.stoppedOnLaptop?'<div class="sub">Stopped on laptop</div>':''}${h.stoppedByAdmin?'<div class="sub">Cancelled from this page</div>':''}</td><td class="total" style="white-space:nowrap">${h.durationMs?dur(h.durationMs):'<span class="none" title="Sent late by the laptop, so it was not timed">—</span>'}</td></tr>`
+      <td>${test?badge(test):h.note?`<span class="sub" style="white-space:normal">${esc(h.note)}</span>`:none}</td>
+      <td class="total" style="white-space:nowrap">${h.durationMs?dur(h.durationMs):none}</td>
+      <td class="sub" style="white-space:normal">${esc(h.wifi||'')}</td></tr>`
       +(open?`<tr class="detail"><td colspan="${cols}"><div class="detail-grid">${h.results.map(r=>`<div class="detail-item"><div class="top"><span>${esc(r.target)}${r.ms!==undefined?` <span class="sub" style="display:inline">· ${dur(r.ms)}</span>`:''}</span>${badge(r.status)}</div><div class="d">${esc(r.detail||'')}</div></div>`).join('')}</div></td></tr>`:'');
   }).join('');
-  $('hempty').hidden=hist.length>0;
-  $('hempty').textContent=state.history.length?'No test matches the filters.':'No finished tests yet.';
+}
+function renderHistory(){
+  const b=$('hBranch').value,type=$('hType').value,res=$('hResult').value,all=historyRows();
+  const checks=(state.history||[]).filter(h=>!pass(h)&&Date.now()-Date.parse(h.time)<86400000).length;
+  $('countCheck').textContent=checks;$('countCheck').hidden=!checks;$('countCheck').title='Tests needing a check in the last 24 hours';
+  const rows=all.filter(h=>(!b||h.branch===b)&&(!type||h.kind===type)&&(!res||rowResult(h)===res));
+  historyTable(rows,$('hhead'),$('hist'));
+  $('hempty').hidden=rows.length>0;
+  $('hempty').textContent=all.length?'Nothing matches the filters.':'No checks or tests yet.';
   $('dir').textContent='Saved on the server in '+state.dataDir;
 }
-$('hist').addEventListener('click',e=>{const row=e.target.closest('tr[data-hist]');if(!row)return;const id=row.dataset.hist;openHist.has(id)?openHist.delete(id):openHist.add(id);renderHistory()});
+$('hist').addEventListener('click',e=>{const row=e.target.closest('tr[data-hist]');if(!row)return;const k=row.dataset.hist;openHist.has(k)?openHist.delete(k):openHist.add(k);renderHistory()});
+$('hType').addEventListener('change',renderHistory);
+
 $('hBranch').addEventListener('change',renderHistory);
 $('hResult').addEventListener('change',renderHistory);
 $('clearBtn').addEventListener('click',async()=>{if(confirm('Delete the whole test history (also results.csv on the server)? This cannot be undone.')){await api('clear',{}).catch(()=>{});load()}});
@@ -663,12 +695,13 @@ function renderMonitor(){
       <td class="c-meter"><div class="meter" title="Installed and online ${yesOnline} · installed, offline ${yes.length-yesOnline} · not installed ${no.length} · not tested ${untested.length}"><i class="m-on" style="width:${pctOf(yesOnline,on.length)}%"></i><i class="m-inst" style="width:${pctOf(yes.length-yesOnline,on.length)}%"></i><i class="m-no" style="width:${pctOf(no.length,on.length)}%"></i></div></td></tr>`
       +(open?`<tr class="detail"><td colspan="7"><div class="who">${list('Not installed',no)}${list('Installed',yes)}${list('Not tested yet',untested)}</div></td></tr>`:'');
   }).join(''):`<tr><td colspan="7"><div class="empty"><strong>No apps to test yet.</strong>Add them on the Apps to test tab.</div></td></tr>`;
-  // By branch: laptops with Sales Tools, online and offline, and when one was last seen.
+  // By branch: laptops with Sales Tools, online and offline, and when one was last seen (a date and time, also while one
+  // is online).
   const groups=new Map();
   for(const l of all){const k=l.branch||'';if(!groups.has(k))groups.set(k,[]);groups.get(k).push(l)}
   $('mBranches').innerHTML=groups.size?[...groups.entries()].sort((x,y)=>(!x[0]-!y[0])||x[0].localeCompare(y[0])).map(([br,ls])=>{
     const on=ls.filter(l=>l.online).length,last=Math.max(...ls.map(l=>l.lastSeen||0));
-    return`<tr><td><span class="branch-name">${esc(br||'Branch unknown')}</span></td><td class="num"><b>${ls.length}</b></td><td class="num">${on?`<b class="ok-text">${on}</b>`:'<span class="none">0</span>'}</td><td class="num">${ls.length-on||'<span class="none">0</span>'}</td><td class="sub">${on?'<span class="ok-text">Online now</span>':esc(ago(last))}</td></tr>`;
+    return`<tr><td><span class="branch-name">${esc(br||'Branch unknown')}</span></td><td class="num"><b>${ls.length}</b></td><td class="num">${on?`<b class="ok-text">${on}</b>`:'<span class="none">0</span>'}</td><td class="num">${ls.length-on||'<span class="none">0</span>'}</td><td class="sub">${last?esc(when(last)):'Never'}</td></tr>`;
   }).join(''):`<tr><td colspan="5"><div class="empty"><strong>No laptop has connected yet.</strong></div></td></tr>`;
 }
 $('mApps').addEventListener('click',e=>{const row=e.target.closest('tr[data-app]');if(!row)return;const n=row.dataset.app;openApps.has(n)?openApps.delete(n):openApps.add(n);renderMonitor()});
@@ -688,7 +721,7 @@ $('mBranchExport').addEventListener('click',()=>{
   for(const l of state.laptops.filter(l=>!b||l.branch===b)){const k=l.branch||'';if(!groups.has(k))groups.set(k,[]);groups.get(k).push(l)}
   const rows=[...groups.entries()].sort((x,y)=>(!x[0]-!y[0])||x[0].localeCompare(y[0])).map(([br,ls])=>{
     const on=ls.filter(l=>l.online).length,last=Math.max(...ls.map(l=>l.lastSeen||0));
-    return[br||'Branch unknown',ls.length,on,ls.length-on,on?'Online now':last?csvWhen(last):'Never'];
+    return[br||'Branch unknown',ls.length,on,ls.length-on,last?csvWhen(last):'Never'];
   });
   const total=rows.reduce((t,r)=>[t[0]+r[1],t[1]+r[2],t[2]+r[3]],[0,0,0]);
   saveCsv([['Branch','Installed','Online','Offline','Last seen'],...rows,['Total',...total,'']],'monitoring-by-branch');
@@ -700,7 +733,7 @@ $('mExport').addEventListener('click',()=>{
   const when=csvWhen;
   const APP={yes:'Installed',no:'Not installed',untested:'Not tested yet'};
   const rows=[['Branch','Laptop SKU','Laptop','Computer name','Signed in','Sales Tools','Online','Last seen','Last test',...names],
-    ...all.map(l=>[l.branch||'Branch unknown',l.sku||'',[l.make,l.model].filter(Boolean).join(' '),l.name,l.user||'',l.version?'v'+l.version:'',l.online?'Online':'Offline',l.online?'Online now':when(l.lastSeen),l.last?when(l.last.time):'',
+    ...all.map(l=>[l.branch||'Branch unknown',l.sku||'',[l.make,l.model].filter(Boolean).join(' '),l.name,l.user||'',l.version?'v'+l.version:'',l.online?'Online':'Offline',when(l.lastSeen),l.last?when(l.last.time):'',
       ...names.map(n=>l.apps&&!l.apps.includes(n)&&!(l.appStatus&&l.appStatus[n])?'Not tested on this laptop':APP[appState(l,n)])])];
   saveCsv(rows,'monitoring');
 });
@@ -836,17 +869,6 @@ function renderToday(){
   const list=state.laptops.filter(l=>l.today&&(l.today.daily||l.today.apps));
   $('todayRows').innerHTML=list.length?list.map(l=>`<tr><td><span class="branch-name">${esc(l.branch||'—')}</span></td><td><div class="laptop-name">${esc(nameOf(l))}</div><div class="sub">${esc(l.name)}${l.online?' · online':''}</div></td><td>${cell(l.today.daily)}</td><td>${cell(l.today.apps)}</td></tr>`).join('')
     :`<tr><td colspan="4"><div class="empty"><strong>No laptop has a schedule.</strong>${state.schedules&&!state.schedules.daily.enabled&&!state.schedules.apps.enabled?'Both schedules are Off. Switch one On, choose its laptops, then save.':'Choose the laptops of a schedule that is On, then save.'}</div></td></tr>`;
-  const B={match:['ok','✓ Matches'],different:['bad','✗ Different laptop'],nosku:['none','No SKU'],unknown:['none','? Cannot tell'],nobanner:['warn','No banner on screen']};
-  const rows=(state.checks||[]).slice(0,60);
-  $('checkRows').innerHTML=rows.length?rows.map(c=>{
-    const b=c.banner&&B[c.banner.status],d=c.desktop;
-    const apps=c.apps&&c.apps.length?`${c.apps.filter(a=>a.status==='ok').length}/${c.apps.length} passed`:c.appsNote||'';
-    return`<tr><td style="white-space:nowrap">${esc(when(c.time))}</td><td>${esc(JOB_INFO[c.job]?JOB_INFO[c.job].title:c.job)}${c.trigger==='now'?'<div class="sub">Run now</div>':''}</td><td><span class="branch-name">${esc(c.branch||'—')}</span></td><td><div class="laptop-name">${esc(nameOf(c))}</div></td>
-      <td><span class="status s-${esc(c.status)}">${esc(ST_LABEL[c.status]||c.status)}</span>${c.reason?`<div class="sub" style="white-space:normal">${esc(c.reason)}</div>`:''}</td>
-      <td>${b?`<span class="check ${b[0]}" title="${esc(c.banner.item||'')}">${b[1]}</span>`:'<span class="none">—</span>'}</td>
-      <td>${d?(d.status==='ok'?'<span class="check ok">✓ Correct</span>':d.status==='check'?`<span class="check bad" title="${esc([d.extra.length&&'Not allowed: '+d.extra.join(', '),d.missing.length&&'Missing: '+d.missing.join(', ')].filter(Boolean).join('\n'))}">✗ Not correct</span>`:'<span class="none">Not reported</span>'):'<span class="none">—</span>'}</td>
-      <td>${apps?esc(apps):'<span class="none">—</span>'}</td><td class="sub" style="white-space:normal">${esc(c.wifi||'')}</td></tr>`;
-  }).join(''):'<tr><td colspan="9"><div class="empty"><strong>No checks yet.</strong></div></td></tr>';
 }
 $('schedCards').addEventListener('change',e=>{
   if(e.target.dataset.pickbranch){schedBranch[e.target.dataset.pickbranch]=e.target.value;renderSchedules();return}
@@ -875,7 +897,7 @@ $('schedCards').addEventListener('click',async e=>{
   if(!names.length){alert('None of the chosen laptops is online.');return}
   if(!confirm(`Run the ${JOB_INFO[id].title.toLowerCase()} now on ${names.length} online laptop${names.length>1?'s':''}?${(id==='apps'||s.includeApps)?' The apps will open on them.':''}`))return;
   const r=await api('checknow',{job:id,laptops:names}).catch(()=>null);
-  $('smsg').textContent=r&&r.ok?`Started on ${r.started} laptop${r.started>1?'s':''}. Results show under Latest checks.`:(r&&r.error)||'Could not start.';$('smsg').className='msg '+(r&&r.ok?'good':'bad');
+  $('smsg').textContent=r&&r.ok?`Started on ${r.started} laptop${r.started>1?'s':''}. Results show on the History tab.`:(r&&r.error)||'Could not start.';$('smsg').className='msg '+(r&&r.ok?'good':'bad');
 });
 $('saveSched').addEventListener('click',async()=>{
   // A schedule left Off but with laptops chosen was most likely meant to be on: ask before saving it off.

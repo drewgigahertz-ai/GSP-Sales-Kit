@@ -51,12 +51,6 @@
     .kinds button.on .n { background: rgba(255, 255, 255, .2); color: #fff; }
     .filters { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; color: var(--muted); font-size: 12px; font-weight: 600; }
     .filters select { padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; font-size: 12px; font-weight: 600; color: var(--ink); }
-    .switch { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; user-select: none; }
-    .switch input { display: none; }
-    .switch .track { width: 30px; height: 17px; border-radius: 999px; background: #cbd5e1; position: relative; transition: background .15s; }
-    .switch .track:after { content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: #fff; transition: left .15s; }
-    .switch input:checked + .track { background: var(--blue); }
-    .switch input:checked + .track:after { left: 15px; }
     .filters .spacer { flex: 1; }
     #count { color: var(--soft); }
 
@@ -137,12 +131,17 @@
     .box .muted { color: var(--muted); font-size: 12px; }
     .dates { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-weight: 700; }
     .dates .arrow { color: var(--soft); }
+    .promo-box { border-color: #fcd9a5; background: #fffbf3; }
+    .promo-box h3 { color: #9a5b0b; }
+    .promo-name { margin: -2px 0 10px; color: #7a3f00; font-size: 17px; font-weight: 800; line-height: 1.25; word-break: break-word; }
+    .promo-box .dates { font-size: 13px; }
+    .promo-box .dates .cal { color: #b06a10; }
+    .promo-box .promo-name:last-child { margin-bottom: 0; }
     .valid { display: block; color: var(--muted); font-size: 11px; font-weight: 600; margin-top: 2px; }
     .box.staff { border-color: #ddd6fe; background: linear-gradient(180deg, #faf5ff, #fff); }
     .box.staff h3 { color: var(--violet); }
     .box.staff .lock { margin-left: auto; padding: 1px 7px; border-radius: 999px; background: var(--violet-soft); color: var(--violet); font-size: 9.5px; letter-spacing: .3px; }
     .box.staff .amount { font-size: 18px; font-weight: 800; color: var(--violet); }
-    body.hide-staff .staff { display: none; }
 
     /* A price in the terms table adds the product to the quotation at that term. */
     table.terms td.pick { cursor: pointer; border-radius: 8px; }
@@ -212,8 +211,11 @@
         <option value="high">Cash price: high to low</option>
         <option value="ending">Promo ending soonest</option>
       </select></label>
-      <label class="switch"><input type="checkbox" id="promoOnly"><span class="track"></span> With a promo only</label>
-      <label class="switch" title="Vendor promos are for staff only: they are never copied"><input type="checkbox" id="showStaff" checked><span class="track"></span> <i class="bi bi-lock-fill"></i> Vendor promo</label>
+      <label title="Which prices to show: accessories call them With a laptop and Regular">Prices <select id="priceSet">
+        <option value="both">With and without bundle</option>
+        <option value="withBundle">With bundle only</option>
+        <option value="noBundle">No bundle only</option>
+      </select></label>
       <span class="spacer"></span>
       <span id="count"></span>
     </div>
@@ -244,11 +246,18 @@
     var t = promo.terms || {};
     var sets = ["noBundle", "withBundle"].filter(function (s) { return t[s] && Object.keys(t[s]).length; });
     if (sets.length === 1 && product.kind !== "laptop" && product.kind !== "attachment") names[sets[0]] = "Price";
-    return sets.map(function (s) { return { key: s, label: names[s], prices: t[s] }; });
+    var all = sets.map(function (s) { return { key: s, label: names[s], prices: t[s] }; });
+    // The Prices switch: only the chosen set, when the product has it (a product with only the other set keeps it).
+    if (state.priceSet !== "both" && all.length > 1) {
+      var only = all.filter(function (s) { return s.key === state.priceSet; });
+      if (only.length) { only[0].chosen = true; return only; }
+    }
+    return all;
   }
   function cashOf(product, promo) {
     var t = (promo || product.promos[0]).terms || {};
-    return (t.withBundle && t.withBundle.cash) || (t.noBundle && t.noBundle.cash) || null;
+    var withB = t.withBundle && t.withBundle.cash, noB = t.noBundle && t.noBundle.cash;
+    return (state.priceSet === "noBundle" ? noB || withB : withB || noB) || null;
   }
 
   // Promo dates: "Ends in 3 days" (amber, within 7 days), "Ended" (red), "Starts Jun 1".
@@ -273,16 +282,15 @@
   var meta = { hasStock: false, stockAsOf: "", homeBranch: "" };
   // view: one product ("detail") or the products picked to compare side by side ("compare", up to COMPARE_MAX).
   var COMPARE_MAX = 3;
-  var state = { kind: "laptop", category: "", sort: "name", promoOnly: false, query: "", selected: "", promo: 0, view: "detail", compare: [], comparePromo: {} };
+  var state = { kind: "laptop", category: "", sort: "name", priceSet: "both", query: "", selected: "", promo: 0, view: "detail", compare: [], comparePromo: {} };
   // The product last opened in each group (kept on this laptop), so coming back shows it again.
   var lastPicked = {};
   try {
     var saved = JSON.parse(localStorage.getItem("saleskit.pricing.view") || "{}");
     lastPicked = saved.picked || {};
-    Object.assign(state, { kind: saved.kind || state.kind, sort: saved.sort || state.sort, promoOnly: Boolean(saved.promoOnly), compare: Array.isArray(saved.compare) ? saved.compare.slice(0, COMPARE_MAX) : [] });
+    Object.assign(state, { kind: saved.kind || state.kind, sort: saved.sort || state.sort, priceSet: ["withBundle", "noBundle"].indexOf(saved.priceSet) !== -1 ? saved.priceSet : "both", compare: Array.isArray(saved.compare) ? saved.compare.slice(0, COMPARE_MAX) : [] });
   } catch (e) { /* defaults */ }
-  try { el("showStaff").checked = localStorage.getItem("saleskit.pricing.staff") !== "0"; } catch (e) { /* shown */ }
-  function remember() { try { localStorage.setItem("saleskit.pricing.view", JSON.stringify({ kind: state.kind, sort: state.sort, promoOnly: state.promoOnly, picked: lastPicked, compare: state.compare })); } catch (e) { /* not kept */ } }
+  function remember() { try { localStorage.setItem("saleskit.pricing.view", JSON.stringify({ kind: state.kind, sort: state.sort, priceSet: state.priceSet, picked: lastPicked, compare: state.compare })); } catch (e) { /* not kept */ } }
 
   // ---------- Add to Quotation ----------
   // The price set a product is quoted with first: with bundle (accessories: with a laptop) when it has one.
@@ -306,8 +314,6 @@
         : '<div class="muted" style="margin-top:' + (home ? "8px" : "0") + '">' + (home ? "None at other branches." : "No stock at any branch.") + "</div>")
       + "</div>";
   }
-  function applyStaff() { document.body.classList.toggle("hide-staff", !el("showStaff").checked); }
-  applyStaff();
 
   // ---------- filtering ----------
   function inKind() { return products.filter(function (p) { return p.kind === state.kind; }); }
@@ -315,7 +321,6 @@
     var words = state.query.toLowerCase().split(/\s+/).filter(Boolean);
     var list = inKind().filter(function (p) {
       if (state.category && p.category !== state.category) return false;
-      if (state.promoOnly && !p.promos.some(hasPromo)) return false;
       if (!words.length) return true;
       var hay = (p.code + " " + p.model + " " + p.partNumber + " " + p.category + " " + p.promos.map(function (x) { return x.title; }).join(" ")).toLowerCase();
       return words.every(function (w) { return hay.indexOf(w) !== -1; });
@@ -347,7 +352,7 @@
     el("category").innerHTML = '<option value="">All</option>' + cats.map(function (c) { return "<option" + (c === state.category ? " selected" : "") + ">" + esc(c) + "</option>"; }).join("");
     el("category").parentElement.style.display = cats.length ? "" : "none";
     el("sort").value = state.sort;
-    el("promoOnly").checked = state.promoOnly;
+    el("priceSet").value = state.priceSet;
   }
 
   // The dropdown under the search: the current group's products with the filters and the search applied.
@@ -443,7 +448,7 @@
     var noBundleCash = promo.terms && promo.terms.noBundle && promo.terms.noBundle.cash;
     var h = '<div class="card head"><div><span class="tag kind">' + esc(p.kindLabel) + "</span>" + (p.category ? ' <span class="tag">' + esc(p.category) + "</span>" : "")
       + "<h2>" + esc(p.model) + '</h2><div class="code">' + (p.partNumber ? "<b>" + esc(p.partNumber) + "</b> · " : "") + esc(p.code) + "</div></div>"
-      + '<div class="big"><div class="lbl">Cash price' + (sets.length > 1 ? (p.kind === "attachment" ? " · with a laptop" : " · with bundle") : "") + "</div><div class=\"amt\">" + (cash ? peso(cash) : "—") + "</div>"
+      + '<div class="big"><div class="lbl">Cash price' + (sets.length > 1 ? (p.kind === "attachment" ? " · with a laptop" : " · with bundle") : sets[0] && sets[0].chosen ? " · " + esc(sets[0].label.toLowerCase()) : "") + "</div><div class=\"amt\">" + (cash ? peso(cash) : "—") + "</div>"
       + (sets.length > 1 && noBundleCash && noBundleCash !== cash ? '<div class="alt">' + peso(noBundleCash) + (p.kind === "attachment" ? " regular price" : " without the bundle") + "</div>" : "") + "</div>"
       + (p.specs.length ? '<div class="specs">' + p.specs.map(function (s) { return "<span><b>" + esc(s[0]) + "</b>" + esc(s[1]) + "</span>"; }).join("") + "</div>" : "")
       + '<div class="actions"><button type="button" class="btn quote" id="quote" title="Add to the quotation with this promo, ' + (sets.length > 1 ? esc(sets.filter(function (s) { return s.key === defaultSet(sets); })[0].label.toLowerCase()) + ", " : "") + 'cash (Ctrl+Q)"><i class="bi bi-file-earmark-plus"></i> Add to Quotation</button>'
@@ -484,10 +489,15 @@
         + (promo.freebies.length ? "<ul>" + promo.freebies.map(function (f) { return '<li><i class="bi bi-check-circle-fill"></i><span>' + esc(f) + "</span></li>"; }).join("") + "</ul>" : "")
         + (worth ? '<div class="worth"' + (promo.freebies.length ? "" : ' style="margin-top:0;padding-top:0;border-top:0"') + "><span>Total worth</span><b>" + peso(worth) + "</b></div>" : "") + "</div>";
     }
-    if (promo.start || promo.end) {
+    // The promo: its title (large, so it is not missed) with its dates under it; first on the side.
+    var promoBox = "";
+    if (hasPromo(promo) || promo.start || promo.end) {
       var s = dateState(promo);
-      side += '<div class="card box"><h3><i class="bi bi-calendar-event" style="color:var(--blue)"></i> Promo dates</h3><div class="dates"><span>' + esc(dayLabel(promo.start) || "—") + '</span><i class="bi bi-arrow-right arrow"></i><span>' + esc(dayLabel(promo.end) || "—") + "</span>"
-        + (s ? '<span class="tag ' + s.cls + '">' + esc(s.text) + "</span>" : "") + "</div></div>";
+      promoBox = '<div class="card box promo-box"><h3><i class="bi bi-gift"></i> Promo</h3>'
+        + (hasPromo(promo) ? '<div class="promo-name">' + esc(promo.title) + "</div>" : "")
+        + (promo.start || promo.end ? '<div class="dates"><i class="bi bi-calendar-event cal"></i><span>' + esc(dayLabel(promo.start) || "—") + '</span><i class="bi bi-arrow-right arrow"></i><span>' + esc(dayLabel(promo.end) || "—") + "</span>"
+          + (s ? '<span class="tag ' + s.cls + '">' + esc(s.text) + "</span>" : "") + "</div>" : "")
+        + "</div>";
     }
     if (promo.vendor.length) {
       side += '<div class="card box"><h3><i class="bi bi-patch-check" style="color:var(--green)"></i> Vendor freebies to end user</h3><ul>' + promo.vendor.map(function (v) {
@@ -499,8 +509,8 @@
       side += '<div class="card box staff"><h3><i class="bi bi-lock-fill"></i> Vendor promo<span class="lock">STAFF ONLY</span></h3><div class="amount">' + amount + "</div>"
         + (promo.incentiveValidity ? '<span class="valid">Valid ' + esc(promo.incentiveValidity) + "</span>" : "") + "</div>";
     }
-    if (!side) side = '<div class="card box"><div class="muted"><i class="bi bi-info-circle"></i> No freebies, dates or vendor promos for this one.</div></div>';
-    side = stockBox(p) + side;
+    if (!side && !promoBox) side = '<div class="card box"><div class="muted"><i class="bi bi-info-circle"></i> No freebies, dates or vendor promos for this one.</div></div>';
+    side = promoBox + stockBox(p) + side;
 
     h += '<div class="grid"><div class="card">' + table + '</div><div class="side">' + side + "</div></div>";
     el("detail").innerHTML = h;
@@ -607,7 +617,7 @@
         h += row(esc(label), cols.map(function (c) { var s = c.p.specs.filter(function (x) { return x[0] === label; })[0]; return "<td>" + (s ? esc(s[1]) : '<span style="color:#cbd5e1">—</span>') + "</td>"; }));
       });
     }
-    // Staff only: hidden with the Vendor promo switch off (body.hide-staff .staff).
+    // Staff only: never copied.
     if (cols.some(function (c) { return c.promo.incentive; })) {
       h += row('<i class="bi bi-lock-fill"></i> Vendor promo', cols.map(function (c) { return '<td class="staff" style="color:var(--violet);font-weight:800">' + esc(c.promo.incentive || "—") + "</td>"; }), "staff");
     }
@@ -650,8 +660,7 @@
   });
   el("category").addEventListener("change", function () { state.category = el("category").value; renderList(); renderDetail(); });
   el("sort").addEventListener("change", function () { state.sort = el("sort").value; remember(); renderList(); renderDetail(); });
-  el("promoOnly").addEventListener("change", function () { state.promoOnly = el("promoOnly").checked; remember(); renderList(); renderDetail(); });
-  el("showStaff").addEventListener("change", function () { try { localStorage.setItem("saleskit.pricing.staff", el("showStaff").checked ? "1" : "0"); } catch (e) { /* not kept */ } applyStaff(); });
+  el("priceSet").addEventListener("change", function () { state.priceSet = el("priceSet").value; remember(); render(); });
   var searchTimer;
   el("search").addEventListener("input", function () {
     el("searchBox").classList.toggle("has-text", Boolean(el("search").value));

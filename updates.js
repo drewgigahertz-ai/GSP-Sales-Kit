@@ -6,11 +6,59 @@
   // A version with nothing for the laptops gets no entry (the window then does not open by itself for it).
   const RELEASES = [
     {
+      version: '1.0.55',
+      date: 'December 2, 2026',
+      changes: [
+        'Pricing Matrix: a new Prices choice next to Sort shows the prices with and without bundle (as before), with bundle only, or no bundle only (for accessories: with a laptop or regular). The big cash price, sorting by price, Compare, Copy prices and Add to Quotation follow it. Your choice is kept on this laptop.'
+      ]
+    },
+    {
+      version: '1.0.54',
+      date: 'December 2, 2026',
+      changes: [
+        'Reco Table: the Exceed / Meet / Budget lists now really list every laptop, with or without stock. The laptops in stock come first; the others follow, greyed, under a "No stock" heading and can still be picked or searched (for example the Lenovo Legion 5 83JJ0011PH). This was meant to work since 1.0.29, but the part that adds them was left out of the installed app.',
+        'Reco Table: a laptop picked from the "No stock" list shows a grey "No stock at <branch>" note under it, instead of the red "Not a Reco Table pick" note.'
+      ]
+    },
+    {
+      version: '1.0.53',
+      date: 'December 2, 2026',
+      changes: [
+        'Pricing Matrix: the promo title is now easy to see. It shows large in the new Promo box at the top right, with the promo dates under it (and "Ended" or "Ends in …" when it applies).',
+        'Reco Table: searching the Exceed / Meet / Budget lists finds a laptop by any words of its name or SKU, in any order (for example "legion 83jj" or "legion 5 rtx4060"). Laptops without stock, listed under "No stock" at the bottom, are found the same way.'
+      ]
+    },
+    {
+      version: '1.0.52',
+      date: 'December 1, 2026',
+      changes: [
+        'Flyers: the branch\'s Facebook page QR code can now go at the top right of the flyer with the new Facebook page QR code switch under Contact details (off each time Sales Tools opens; turn it on to use it), beside the store name and address, with "Scan to follow us on Facebook" under it. It is the same FB QR the Quotation uses (Branch FB/QR tab). For a branch without one, the switch is greyed out and the logo stays full width.',
+        'Quotation: the header now shows the branch\'s own logo from the LOGO sheet, the same one the flyer uses. A branch without one keeps the Gigahertz logo.'
+      ]
+    },
+    {
+      version: '1.0.51',
+      date: 'November 27, 2026',
+      changes: [
+        'Pricing Matrix: the "With a promo only" and "Vendor promo" switches are removed. The list always shows every product, and the Vendor promo (STAFF ONLY) box is always shown. Vendor promos are still never copied.',
+        'Banner: in fullscreen on taller screens, Layouts 2 and 3 of the slideshow no longer cut off at the bottom. The blue side now reaches the bottom, so the monthly price and the price codes stay readable on it.'
+      ]
+    },
+    {
+      version: '1.0.50',
+      date: 'November 27, 2026',
+      changes: [
+        'Quotation: the specs of each laptop can now be edited right on the quotation. Click the yellow specs box to change a line, press Enter to add one, or delete one you do not need. The changes stay with that quotation and in History. "Sheet specs" puts back the specs from the price list.'
+      ]
+    },
+    {
       version: '1.0.49',
       date: 'November 27, 2026',
       changes: [
         'Laptop SKU: branch laptops whose SKU was typed in (not picked from the list) are asked again once, to pick the correct SKU from the list. HO and ALL BRANCHES laptops keep theirs.',
-        'Header: the laptop SKU shows up to its part number (LAP-ASUS K3605VC-RP493W …). Click it to see the whole SKU, and again to shorten it. Price changes, Updates, zoom and OSD / SMT stay on the right.'
+        'Header: the laptop SKU shows up to its part number (LAP-ASUS K3605VC-RP493W …). Click it to see the whole SKU, and again to shorten it. Price changes, Updates, zoom and OSD / SMT stay on the right.',
+        'Scrolling: the mouse wheel no longer gets stuck on the Banner, Flyers, Quotation and Pricing Matrix tabs (opening one after scrolling down made the page scroll twice), and scrolling no longer jumps or animates by itself.',
+        'Quotation: every field you can type in (customer name, date, contact no., valid until, price, quantity, freebie and remarks) now shows as a light yellow box with a dashed line, so it is easy to tell apart from fixed text. The yellow does not appear on the printed, PDF or image quotation.'
       ]
     },
     {

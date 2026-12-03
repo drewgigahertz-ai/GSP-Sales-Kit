@@ -111,6 +111,16 @@
     background: #fff; color: #1e293b; font-size: .74rem;
   }
   .side-input:focus { border-color: #003ecb; box-shadow: 0 0 0 3px rgba(0, 62, 203, .12); }
+  /* FB page QR switch: off each time the app opens (not saved); on puts the branch's QR in the flyer. */
+  .qr-switch { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: #1e293b; font-size: .72rem; font-weight: 700; cursor: pointer; }
+  .qr-switch input { position: absolute; opacity: 0; pointer-events: none; }
+  .qr-switch .track { position: relative; flex: 0 0 30px; height: 17px; border-radius: 9px; background: #cbd5e1; transition: background .15s; }
+  .qr-switch .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform .15s; }
+  .qr-switch input:checked + .track { background: #003ecb; }
+  .qr-switch input:checked + .track::after { transform: translateX(13px); }
+  .qr-switch input:focus-visible + .track { box-shadow: 0 0 0 3px rgba(0, 62, 203, .25); }
+  .qr-switch.off { color: #94a3b8; cursor: not-allowed; }
+  .qr-note { margin: 3px 0 0 38px; color: #94a3b8; font-size: .64rem; }
 
   /* Step 3: checklist before printing; a click on a listed laptop scrolls the flyer to its target market. */
   #flyerList { flex: 1; overflow-y: auto; padding-bottom: 8px; }
@@ -612,6 +622,20 @@ body.is-loading { overflow: hidden; }
   .branchDetails li span[contenteditable] { min-height: 12px; outline: none; }
   .branchDetails li span[contenteditable]:empty::before { content: "Click to type"; color: #b6bdc9; }
   .capturing .branchDetails li span[contenteditable]:empty::before { content: ""; }
+  /* The branch's Facebook page QR (fbQr from the Branch FB/QR tab): logo, store details and QR from left to right with
+     the same space between them. Each is only as wide as what it shows (fitDetails() sets the details' width to their
+     longest line), so the space is even. A branch without a QR keeps the usual layout. */
+  .masthead.has-qr { justify-content: space-between; gap: 18px; }
+  .masthead.has-qr .logo { flex: 0 1 auto; width: auto; max-width: 34%; min-width: 0; }
+  .masthead.has-qr #branch-logo { width: auto; height: auto; max-height: 96px !important; }
+  .masthead.has-qr .branchDetails { flex: 0 0 auto; width: auto; max-width: 48%; min-width: 0; }
+  .fb-qr { display: flex; flex: 0 0 96px; height: 100%; flex-direction: column; align-items: center; justify-content: center; gap: 3px; }
+  .fb-qr[hidden] { display: none; }
+  .fb-qr .fb-qr-box { width: 84px; height: 84px; padding: 3px; box-sizing: border-box; border: 1.5px solid #0005A3; border-radius: 6px;
+    background: #fff; display: flex; align-items: center; justify-content: center; }
+  .fb-qr img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .fb-qr p { margin: 0; color: #0005A3; font-family: var(--font-body); font-size: var(--font-size-xxs); font-weight: 800;
+    line-height: 1.15; text-align: center; }
   .flyer-status { color: #64748b; font-size: .72rem; white-space: nowrap; }
   .flyer-empty {
     padding: 60px 20px; text-align: center; color: var(--text-muted);
@@ -652,6 +676,10 @@ body.is-loading { overflow: hidden; }
     <input id="contactInput" class="side-input" type="text" placeholder="e.g. 0917 123 4567" autocomplete="off" title="Contact No. (Ctrl+Shift+C)">
     <label class="field-label" for="lookInput">Look for</label>
     <input id="lookInput" class="side-input" type="text" placeholder="e.g. Juan Dela Cruz" autocomplete="off" title="Look for (Ctrl+Shift+L)">
+    <label class="qr-switch" id="qrSwitch" title="Put the branch's Facebook page QR code on the flyer">
+      <input id="qrToggle" type="checkbox"><span class="track" aria-hidden="true"></span>Facebook page QR code
+    </label>
+    <div class="qr-note" id="qrNote" hidden></div>
   </div>
   </div>
   <div id="flyerList" aria-label="Check before printing"></div>
@@ -692,6 +720,10 @@ body.is-loading { overflow: hidden; }
         <li><p>Contact No. </p><p>:</p><span id="branchContact" contenteditable="true" title="Type the contact number"></span></li>
         <li><p>Look for </p><p>:</p><span id="branchLook" contenteditable="true" title="Type who to look for"></span></li>
       </ul>
+      <div class="fb-qr" id="fbQrWrap" hidden>
+        <div class="fb-qr-box"><img id="fbQr" alt="Facebook page QR code"></div>
+        <p>Scan to follow us on Facebook</p>
+      </div>
     </div>
 
     <div id="sections"></div>
@@ -979,7 +1011,50 @@ body.is-loading { overflow: hidden; }
     var img = el("branch-logo");
     if (logo) picture(logo).then(function (src) { img.src = src; img.hidden = false; });
     else img.hidden = true;
+    // The branch's Facebook page QR, only while the QR switch is on (off each time the app opens); hidden (logo back
+    // to full width) when it is off or the branch has none.
+    var branchQr = (info && info.fbQr) || "";
+    var toggle = el("qrToggle");
+    toggle.disabled = !!branch && !branchQr;
+    el("qrSwitch").classList.toggle("off", toggle.disabled);
+    el("qrNote").hidden = !toggle.disabled;
+    el("qrNote").textContent = toggle.disabled ? "This branch has no Facebook QR yet." : "";
+    var qr = toggle.checked ? branchQr : "";
+    var qrWrap = el("fbQrWrap"), qrImg = el("fbQr"), masthead = qrWrap.parentNode;
+    showBranchDetails.qr = qr;
+    function hideQr() { qrWrap.hidden = true; masthead.classList.remove("has-qr"); qrImg.removeAttribute("src"); fitDetails(); }
+    if (!qr) { hideQr(); return; }
+    picture(qr).then(function (src) {
+      if (showBranchDetails.qr !== qr) return; // another branch was chosen meanwhile
+      if (!src) { hideQr(); return; }
+      qrImg.onerror = function () { if (showBranchDetails.qr === qr) hideQr(); };
+      qrImg.src = src;
+      qrWrap.hidden = false;
+      masthead.classList.add("has-qr");
+      fitDetails();
+    });
   }
+
+  // With the QR showing, the details are made as wide as their longest line (a wrapped address otherwise leaves empty
+  // room at its right, between the text and the QR). Done again when a detail changes and when the fonts load.
+  function fitDetails() {
+    var ul = document.querySelector(".branchDetails");
+    ul.style.width = "";
+    if (!ul.parentNode.classList.contains("has-qr") || !ul.offsetWidth) return;
+    var box = ul.getBoundingClientRect(), scale = ul.offsetWidth / box.width, right = 0;
+    Array.from(ul.querySelectorAll("li > *")).forEach(function (node) {
+      var range = document.createRange();
+      range.selectNodeContents(node);
+      Array.from(range.getClientRects()).forEach(function (r) { right = Math.max(right, r.right); });
+      if (!node.textContent && node.matches("[contenteditable]")) right = Math.max(right, node.getBoundingClientRect().left + 70 / scale);
+    });
+    if (right > box.left) ul.style.width = Math.ceil((right - box.left) * scale + 2) + "px";
+  }
+  new MutationObserver(fitDetails).observe(document.querySelector(".branchDetails"), { childList: true, characterData: true, subtree: true });
+  if (document.fonts) document.fonts.ready.then(fitDetails);
+  window.addEventListener("resize", fitDetails);
+
+  el("qrToggle").addEventListener("change", showBranchDetails);
 
   // A model name with its part number that doesn't fit its band in two lines gets smaller text (down to 8px).
   function fitModelNames() {

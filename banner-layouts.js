@@ -68,9 +68,11 @@
     .alt-promo-sub { color: #1d3fb8; font-size: 18px; font-weight: 800; letter-spacing: 5px; }
     .alt-promo-title { color: #1a2cf0; font-weight: 900; line-height: 1; padding: 0 20px; }
 
+    /* The blue panels reach past the bottom: in fullscreen on a taller screen (16:10, 3:2) the banner grows downward
+       (banner.html fitBanner), and the price and price codes move down with it, so they must stay on the blue. */
     /* Layout 2: slanted spec boxes, four feature boxes */
     .alt-specs { background: linear-gradient(115deg, #f6f9fe 0%, #e4eefb 100%); }
-    .alt-specs .l2-panel { position: absolute; top: 0; left: -140px; width: 700px; height: 900px; transform: skewX(-3deg);
+    .alt-specs .l2-panel { position: absolute; top: 0; left: -140px; width: 700px; height: 1200px; transform: skewX(-3deg);
       transform-origin: top left; background: linear-gradient(170deg, #142f8f 0%, #1c45d2 55%, #2b5cf2 100%); }
     .alt-specs .l2-left { position: absolute; top: 46px; bottom: 44px; left: 50px; width: 450px; display: flex;
       flex-direction: column; justify-content: space-between; color: #fff; }
@@ -118,7 +120,7 @@
     /* Layout 3: big price on blue, Quick Specs list, feature pills */
     .alt-quick { background: #f2f5fc; }
     .alt-quick .l3-stripe,
-    .alt-quick .l3-panel { position: absolute; top: 0; height: 900px; transform: skewX(-9deg); transform-origin: top left; }
+    .alt-quick .l3-panel { position: absolute; top: 0; height: 1200px; transform: skewX(-9deg); transform-origin: top left; }
     .alt-quick .l3-stripe { left: -100px; width: 1100px; background: #c9d6f7; }
     .alt-quick .l3-panel { left: -150px; width: 1100px; background: linear-gradient(160deg, #1b31d4 0%, #2242e6 50%, #3762f2 100%); }
     .alt-quick .l3-left { position: absolute; top: 50px; bottom: 26px; left: 66px; width: 740px; display: flex;

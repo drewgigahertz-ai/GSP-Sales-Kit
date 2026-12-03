@@ -21,6 +21,13 @@ const DEFAULT_TARGETS = [
 const text = (value, max = 60) => String(value ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, max);
 const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
 
+// "1.0.46" >= "1.0.43": compares version numbers part by part (an empty version is the oldest).
+function atLeast(version, min) {
+  const a = String(version || '').split('.').map(Number), b = String(min).split('.').map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  return true;
+}
+
 function cleanTarget(t) {
   if (!t || typeof t !== 'object') return null;
   const name = text(t.name);
@@ -126,9 +133,10 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
     const extra = apps.filter((item) => !allowed.some((k) => fits(item, k))).map((item) => item.name);
     // The allowed apps and website links that are on the desktop (shown with the rest).
     const present = apps.filter((item) => allowed.some((k) => fits(item, k))).map((item) => item.name);
-    const missing = targetsForSegment(targets, segmentOf(l)).filter((t) => !apps.some((item) => fits(item, t.keyword))).map((t) => t.name);
+    const need = targetsForSegment(targets, segmentOf(l));
+    const missing = need.filter((t) => !apps.some((item) => fits(item, t.keyword))).map((t) => t.name);
     const other = l.desktop.items.filter((item) => item.kind === 'file' || item.kind === 'folder').map((item) => item.name);
-    return { status: extra.length || missing.length ? 'check' : 'ok', present, extra, missing, other, at: l.desktop.at };
+    return { status: extra.length || missing.length ? 'check' : 'ok', present, extra, missing, other, need: need.length, at: l.desktop.at };
   }
 
   let history = [];
@@ -225,12 +233,14 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
         l.command = null;
         return reply({ command: body.busy ? 'stop' : null });
       }
-      // "Run now" on the Schedules tab: the laptop runs that check at once (any time, idle or not).
+      // "Run now" on the Schedules tab: the laptop runs that check at once (any time, idle or not). "check:test" is Run
+      // test on the Laptops tab: the same check as the schedules, all of it (banner, desktop, then the apps).
       if (!body.busy && typeof l.command === 'string' && l.command.startsWith('check:')) {
-        const id = l.command.slice(6);
+        const full = l.command === 'check:test';
+        const id = full ? 'daily' : l.command.slice(6);
         l.command = null;
         const s = schedules[id];
-        const checksOf = id === 'daily' ? ['banner', 'desktop', ...(s.includeApps ? ['apps'] : [])] : ['apps'];
+        const checksOf = full || (id === 'daily' && s.includeApps) ? ['banner', 'desktop', 'apps'] : id === 'daily' ? ['banner', 'desktop'] : ['apps'];
         return reply({ command: 'check', job: { id, days: [0, 1, 2, 3, 4, 5, 6], start: s.start, end: s.end, checks: checksOf } });
       }
       // A laptop busy with a test gets the command on its next check-in after the test.
@@ -336,7 +346,7 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
           const banner = { banner: Boolean(s.kind), code: text(s.code), item: text(s.item, 160) };
           check.banner = { status: banner.banner ? compareBanner(banner, l.sku, skuEntry(l)).status : 'nobanner', item: banner.item || undefined };
           const d = desktopCheck(l);
-          check.desktop = { status: d.status, extra: d.extra, missing: d.missing };
+          check.desktop = { status: d.status, extra: d.extra, missing: d.missing, need: d.need };
         }
         if (Array.isArray(body.apps)) {
           check.apps = body.apps.slice(0, 40).map((r) => ({ target: text(r && r.target), status: text(r && r.status, 20), detail: text(r && r.detail, 300), ...(Number.isFinite(r && r.ms) ? { ms: r.ms } : {}) }));
@@ -420,7 +430,7 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
       const q = url.searchParams;
       const day = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? v : '');
       const list = [...laptops.values()].map((l) => ({ name: l.name, branch: branchOf(l).branch, sku: l.sku, make: l.make, model: l.model }));
-      const rows = csvRows({ checks: readLines(F.checks), runs: readLines(F.runs), schedules, laptops: list, from: day(q.get('from')), to: day(q.get('to')), branch: text(q.get('branch'), 40).toUpperCase(), type: ['daily', 'apps', 'manual'].includes(q.get('type')) ? q.get('type') : '', result: ['PASS', 'CHECK'].includes(q.get('result')) ? q.get('result') : '' });
+      const rows = csvRows({ checks: readLines(F.checks), runs: readLines(F.runs), schedules, laptops: list, from: day(q.get('from')), to: day(q.get('to')), branch: text(q.get('branch'), 40).toUpperCase(), type: ['daily', 'apps', 'manual'].includes(q.get('type')) ? q.get('type') : '', result: ['PASS', 'CHECK'].includes(q.get('result')) ? q.get('result') : '', segmentFor: (sku) => segmentOf({ sku }) });
       response.writeHead(200, { 'Cache-Control': 'no-store', 'Content-Type': 'text/csv; charset=utf-8' });
       response.end(`\ufeff${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`);
       return;
@@ -473,8 +483,9 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
     if (route === '/app-check/api/run') {
       const names = (Array.isArray(body.laptops) ? body.laptops : []).map((n) => text(n, 80));
       const started = names.filter((n) => laptops.has(n) && !running(laptops.get(n)));
-      for (const n of started) laptops.get(n).command = 'run';
-      if (started.length) log('info', `${user.displayName} started an app test on ${started.length === 1 ? started[0] : `${started.length} laptops`}`);
+      // The same check as the schedules (Sales Tools 1.0.43+, which can run it); older laptops only test the apps.
+      for (const n of started) laptops.get(n).command = atLeast(laptops.get(n).version, '1.0.43') ? 'check:test' : 'run';
+      if (started.length) log('info', `${user.displayName} started a test on ${started.length === 1 ? started[0] : `${started.length} laptops`}`);
       return send(response, started.length ? 200 : 404, started.length ? { ok: true, started: started.length } : { error: 'Unknown laptop.' });
     }
     // { laptop }: a test not started yet is called off; a running one is stopped (laptops on Sales Tools 1.0.36+

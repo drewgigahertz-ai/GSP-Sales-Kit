@@ -56,8 +56,8 @@
     const part = choice && String(choice.partNumber || '').trim();
     const at = part ? sku.toUpperCase().indexOf(part.toUpperCase()) : -1;
     if (part && at > 0) return sku.slice(0, at + part.length).trim();
-    const words = sku.split(/s+/);
-    const index = words.findIndex((w, i) => i > 0 && /d/.test(w));
+    const words = sku.split(/\s+/);
+    const index = words.findIndex((w, i) => i > 0 && /\d/.test(w));
     return words.slice(0, index > 0 ? index + 1 : 2).join(' ');
   }
 

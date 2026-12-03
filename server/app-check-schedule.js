@@ -98,18 +98,25 @@ function todayFor(schedules, laptop, checks, now = new Date()) {
   return out;
 }
 
-const BANNER_LABEL = { match: 'Matches the laptop', different: 'Different laptop', nosku: 'No Laptop SKU to compare', unknown: 'Cannot tell', nobanner: 'No banner on screen', none: '' };
 const STATUS_LABEL = { done: 'Done', interrupted: 'Stopped: laptop used', missed: 'Not checked', nocheck: 'Not checked' };
-const APP_LABEL = { ok: 'Passed', not_installed: 'Not installed', exited: 'Closed early', crashed: 'Crashed', failed: 'Failed', missing: 'No demo file', stopped: 'Stopped' };
 
 // The CSV rows for checks and manual tests between from and to ("YYYY-MM-DD", both included): one row per check or
 // test, with a column per app (its result) after the banner and desktop. The History tab's download and the Schedules
 // tab's export are both this file. filter: { branch, type: '' | 'daily' | 'apps' | 'manual', result: '' | 'PASS' | 'CHECK' }
 // (result: only checks with app tests, every app passed or not).
-function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, result = '' }) {
+// Desktop in the CSV: Pass when only allowed apps are on it and every app to test has its shortcut, Fail otherwise; the
+// score is the apps to test with a shortcut out of those its segment needs (checks from server 1.0.71 on save that
+// number; older ones show Pass or Fail only).
+function desktopCell(d) {
+  if (!d) return '';
+  if (d.status !== 'ok' && d.status !== 'check') return 'Fail';
+  const label = d.status === 'ok' ? 'Pass' : 'Fail';
+  return typeof d.need === 'number' && d.need > 0 ? `${label} (${d.need - (d.missing || []).length}/${d.need})` : label;
+}
+
+function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, result = '', segmentFor = () => '' }) {
   const inRange = (date) => (!from || date >= from) && (!to || date <= to);
   const wanted = (job, br) => (!type || type === job) && (!branch || br === branch);
-  const secs = (ms) => (ms === undefined || ms === null ? '' : Math.round(ms / 1000));
   const header = ['Date', 'Time', 'Check', 'Started by', 'Branch', 'Laptop SKU', 'Laptop', 'Computer name', 'Status', 'Reason', 'Banner', 'Banner on screen', 'Desktop', 'Desktop: not allowed', 'Desktop: missing', 'Wi-Fi', 'Apps passed', 'Test result'];
   const rows = []; // { base, apps: [{ target, status, ms, detail }], note }
   for (const c of checks) {
@@ -117,8 +124,8 @@ function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, res
     const t = new Date(c.time);
     rows.push({ ts: t.getTime(), apps: c.apps || [], note: c.appsNote || '', base: [c.date, t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), JOB_LABEL[c.job] || c.job, c.trigger === 'now' ? 'Run now (App Tests page)' : 'Schedule',
       c.branch, c.sku || '', [c.make, c.model].filter(Boolean).join(' '), c.laptop, STATUS_LABEL[c.status] || c.status, c.reason || '',
-      c.banner ? BANNER_LABEL[c.banner.status] || c.banner.status : '', c.banner ? c.banner.item || '' : '',
-      c.desktop ? (c.desktop.status === 'ok' ? 'Correct' : c.desktop.status === 'check' ? 'Not correct' : 'Not reported') : '',
+      c.banner ? (c.banner.status === 'match' ? 'Pass' : c.banner.status === 'none' ? '' : 'Fail') : '', c.banner ? c.banner.item || '' : '',
+      desktopCell(c.desktop),
       c.desktop ? (c.desktop.extra || []).join(', ') : '', c.desktop ? (c.desktop.missing || []).join(', ') : '', c.wifi || ''] });
   }
   // Manual tests (Run test on the Laptops tab); scheduled ones are in the checks above.
@@ -153,24 +160,28 @@ function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, res
       }
     }
   }
-  // A column per app, in the order they were first tested; a cell is the result, with the seconds and the message
-  // when it did not pass. Empty: that app was not tested in that check.
+  // A column per app, in the order they were first tested: Pass or Fail. Empty: that app was not tested in that check.
   const appNames = [...new Set(rows.flatMap((r) => r.apps.map((a) => a.target)).filter(Boolean))];
-  const cell = (a) => {
-    if (!a) return '';
-    const label = APP_LABEL[a.status] || a.status;
-    if (a.status === 'ok') return a.ms ? `${label} (${secs(a.ms)} s)` : label;
-    return a.detail ? `${label}: ${a.detail}` : label;
-  };
-  // Test result as on the History tab: PASS when every app passed, CHECK otherwise (only checks with app tests).
-  const resultOf = (r) => (r.apps.length ? (r.apps.every((a) => a.status === 'ok') ? 'PASS' : 'CHECK') : '');
-  if (result) rows.splice(0, rows.length, ...rows.filter((r) => resultOf(r) === result));
+  const cell = (a) => (a ? (a.status === 'ok' ? 'Pass' : 'Fail') : '');
+  // Test result: Pass when every app passed, Fail otherwise (PASS / CHECK on the History tab; only checks with app tests).
+  const resultOf = (r) => (r.apps.length ? (r.apps.every((a) => a.status === 'ok') ? 'Pass' : 'Fail') : '');
+  const want = { PASS: 'Pass', CHECK: 'Fail' }[result];
+  if (want) rows.splice(0, rows.length, ...rows.filter((r) => resultOf(r) === want));
   rows.sort((a, b) => `${a.base[0]} ${a.base[4]} ${a.base[7]}`.localeCompare(`${b.base[0]} ${b.base[4]} ${b.base[7]}`) || a.ts - b.ts);
+  // Left out of the file (still used above for sorting): Check, Started by, Laptop, Computer name and the desktop's
+  // not allowed / missing lists, Reason and Wi-Fi.
+  const DROP = new Set(['Check', 'Started by', 'Laptop', 'Computer name', 'Desktop: not allowed', 'Desktop: missing', 'Reason', 'Wi-Fi']);
+  const keep = header.slice(0, -2).map((h, i) => (DROP.has(h) ? -1 : i)).filter((i) => i >= 0); // the last two are added below
+  // Segment (from the laptop's SKU in the database) right after Laptop SKU.
+  const skuAt = keep.indexOf(header.indexOf('Laptop SKU')) + 1;
+  const withSegment = (cells, segment) => [...cells.slice(0, skuAt), segment, ...cells.slice(skuAt)];
+  const segments = new Map();
+  const segmentOf = (sku) => { if (!sku) return ''; if (!segments.has(sku)) { let v = ''; try { v = segmentFor(sku) || ''; } catch {} segments.set(sku, v); } return segments.get(sku); };
   const out = rows.map((r) => {
     const passed = r.apps.filter((a) => a.status === 'ok').length;
-    return [...r.base, r.apps.length ? `${passed}/${r.apps.length}` : r.note, resultOf(r), ...appNames.map((name) => cell(r.apps.find((a) => a.target === name)))];
+    return [...withSegment(keep.map((i) => r.base[i]), segmentOf(r.base[header.indexOf('Laptop SKU')])), r.apps.length ? `${passed} of ${r.apps.length}` : r.note, resultOf(r), ...appNames.map((name) => cell(r.apps.find((a) => a.target === name)))];
   });
-  return [[...header, ...appNames], ...out];
+  return [[...withSegment(keep.map((i) => header[i]), 'Segment'), ...header.slice(-2), ...appNames], ...out];
 }
 
 module.exports = { JOBS, cleanSchedules, scheduleFor, todayFor, csvRows, localDate, inScope };
