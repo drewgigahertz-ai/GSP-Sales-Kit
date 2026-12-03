@@ -150,6 +150,19 @@ code{background:var(--ghz-soft);padding:1px 5px;border-radius:5px;font-size:.85e
 .meter{height:8px;border-radius:999px;background:#e8edf6;overflow:hidden;margin-top:8px;display:flex}
 .meter i{display:block;height:100%}
 .meter .m-on{background:#16a34a}.meter .m-inst{background:#93c5a6}.meter .m-no{background:#f3b0b0}
+.reco-grid{display:grid;grid-template-columns:minmax(150px,.8fr) repeat(3,minmax(0,1fr));gap:8px;align-items:stretch}
+.reco-grid .rh{font-size:.68rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--muted,#6b7280);padding:4px 2px}
+.reco-grid .rm{font-weight:800;padding:10px 4px;align-self:center}
+.reco-slot{border:1px solid #e3e8f1;border-radius:12px;padding:10px 12px;background:#fff;min-width:0}
+.reco-slot.ok{border-color:#bfe5cc;background:#f4fbf6}.reco-slot.bad{border-color:#f3c4c4;background:#fdf5f5}
+.reco-slot ul{list-style:none;margin:8px 0 0;padding:0;font-size:.76rem}
+.reco-slot li{padding:3px 0;border-top:1px dashed #e3e8f1;overflow-wrap:anywhere}
+.reco-slot li.on{font-weight:800}
+.reco-slot .k{display:inline-block;font-size:.62rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:#6b7280;margin-right:4px}
+.reco-slot .by{display:block;font-size:.7rem;color:var(--ok,#15803d);font-weight:700}
+.reco-branch{cursor:pointer}
+.reco-slot .rt{display:none;font-weight:800;margin-right:6px}
+@media (max-width:900px){.reco-grid{grid-template-columns:1fr}.reco-grid .rh{display:none}.reco-slot .rt{display:inline}}
 .mon-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;align-items:start}
 @media (max-width:1100px){.mon-grid{grid-template-columns:1fr}}
 .mon-grid .panel{overflow-x:auto}
@@ -227,6 +240,7 @@ code{background:var(--ghz-soft);padding:1px 5px;border-radius:5px;font-size:.85e
   <nav class="nav-tabs-dashboard" role="tablist" id="tabs" hidden>
     <button class="nav-tab-ghz active" role="tab" data-tab="laptops">Laptops <span class="tab-count" id="countOnline" hidden></span></button>
     <button class="nav-tab-ghz" role="tab" data-tab="monitor">Monitoring</button>
+    <button class="nav-tab-ghz" role="tab" data-tab="reco">Reco Table <span class="tab-count alert" id="countReco" hidden></span></button>
     <button class="nav-tab-ghz" role="tab" data-tab="apps">Apps to test</button>
     <button class="nav-tab-ghz" role="tab" data-tab="schedules">Schedules</button>
     <button class="nav-tab-ghz" role="tab" data-tab="history">History <span class="tab-count alert" id="countCheck" hidden></span></button>
@@ -277,6 +291,16 @@ code{background:var(--ghz-soft);padding:1px 5px;border-radius:5px;font-size:.85e
       </div>
     </div>
     <div class="legend">Installed: the laptop has Gigahertz Sales Tools 1.0.30 or later and has connected to this server (it stays listed until removed on the Laptops tab). Online: checked in within the last 20 seconds. An app counts as installed when the laptop's latest test of it found the app, whatever the result (passed, closed early, crashed, no demo file); "Not tested yet" laptops have not been tested on it. Click an app to see which laptops.</div>
+  </section>
+
+  <!-- RECO TABLE -->
+  <section data-view="reco" hidden>
+    <div class="toolbar">
+      <div><h2 class="section-title">Reco Table</h2><div class="section-sub">Live: is every laptop on each branch's Reco Table on a banner at the branch? From the banners on the branch's online laptops now.</div></div>
+      <div class="toolbar-right"><label class="field">Branch <select id="rBranch"><option value="">All branches</option></select></label><label class="field">Show <select id="rShow"><option value="">All</option><option value="check">Not complete</option><option value="ok">Complete</option></select></label></div>
+    </div>
+    <div id="rBody"><div class="panel"><div class="empty">Loading...</div></div></div>
+    <div class="legend">Each branch's Reco Table has a laptop for every target market's Exceed, Meet and Budget (RECO TABLE sheet), with the DB sheet's laptop and alternatives. A slot is on a banner when one of its laptops is on the Banner, Clearance or Sales Kit screen of an online laptop at that branch (Sales Tools open, checked in within 20 seconds). The Daily check saves the same check in History (Reco table column).</div>
   </section>
 
   <!-- APPS TO TEST -->
@@ -405,10 +429,11 @@ $('logout').addEventListener('click',async()=>{await api('logout',{}).catch(()=>
 
 // ---- tabs (remembered in the address, e.g. /app-check#history) ----
 function openTab(name){
-  if(!['laptops','monitor','apps','schedules','history'].includes(name))name='laptops';
+  if(!['laptops','monitor','reco','apps','schedules','history'].includes(name))name='laptops';
   document.querySelectorAll('.nav-tab-ghz').forEach(t=>{const on=t.dataset.tab===name;t.classList.toggle('active',on);t.setAttribute('aria-selected',on)});
   document.querySelectorAll('[data-view]').forEach(v=>v.hidden=v.dataset.view!==name);
   if(location.hash!=='#'+name)history.replaceState(null,'','#'+name);
+  if(name==='reco')setTimeout(()=>loadReco(true));
 }
 $('tabs').addEventListener('click',e=>{const t=e.target.closest('[data-tab]');if(t)openTab(t.dataset.tab)});
 openTab(location.hash.slice(1));
@@ -762,7 +787,52 @@ async function load(){
   if(!editingBranch)renderLaptops();
   renderMonitor();
   renderHistory();
+  loadReco();
 }
+
+// ---- reco table (live, from /app-check/api/reco; fetched while the tab is open) ----
+let reco=null,recoAt=0,recoBusy=false;
+async function loadReco(now){
+  const open=!document.querySelector('[data-view="reco"]').hidden;
+  if(!key||recoBusy||(!now&&(!open||Date.now()-recoAt<5000)))return;
+  recoBusy=true;
+  try{const r=await api('reco');if(r.ok){reco=r.branches||[];recoAt=Date.now();renderReco()}}catch{}finally{recoBusy=false}
+}
+const recoScore=b=>`<span class="check ${b.status==='ok'?'ok':'bad'}">${b.status==='ok'?'✓':'✗'} ${b.shown}/${b.total}</span>`;
+// Not on a banner, by target market: 'AAA Gamers: Meet, Budget · Entry-level: Exceed'.
+const recoMissing=b=>{if(!b.missing.length)return'—';if(!b.laptops)return'No laptop with Sales Tools at this branch';if(!b.online)return'No laptop online';const by={};for(const x of b.slots)if(!x.on.length)(by[x.market]=by[x.market]||[]).push(x.tier);return Object.entries(by).map(([m,t])=>`<strong>${esc(m)}</strong>: ${t.length===3?'all':esc(t.join(', '))}`).join(' · ')};
+const KIND={pick:'Reco',db:'DB',alt:'Alt'};
+function renderReco(){
+  if(!reco)return;
+  const sel=$('rBranch'),cur=sel.value,names=reco.map(b=>b.branch);
+  if(sel.options.length-1!==names.length||names.some((n,i)=>sel.options[i+1].value!==n)){
+    sel.innerHTML='<option value="">All branches</option>'+names.map(n=>`<option>${esc(n)}</option>`).join('');
+    sel.value=names.includes(cur)?cur:'';
+  }
+  const bad=reco.filter(b=>b.status!=='ok').length;
+  $('countReco').textContent=bad;$('countReco').hidden=!bad;$('countReco').title='Branches with Reco Table laptops not on a banner';
+  const show=$('rShow').value,one=reco.find(b=>b.branch===sel.value);
+  if(one){
+    const markets=[...new Set(one.slots.map(x=>x.market))],tiers=['Exceed','Meet','Budget'];
+    const slotHtml=x=>!x?'<div class="reco-slot"><span class="none">Not on the Reco Table</span></div>':`<div class="reco-slot ${x.on.length?'ok':'bad'}"><span class="rt">${esc(x.tier)}</span>${x.on.length?'<span class="check ok">✓ On a banner</span>':'<span class="check bad">✗ Not on a banner</span>'}
+      <ul>${x.items.map(i=>`<li class="${i.on.length?'on':''}"><span class="k">${KIND[i.kind]||''}</span>${esc(i.label.replace(/^LAP-/,''))}${i.on.length?`<span class="by">On ${esc(i.on.join(', '))}</span>`:''}</li>`).join('')}</ul></div>`;
+    $('rBody').innerHTML=`<div class="cards"><div class="panel card"><div class="sub">Reco Table on a banner</div><div style="font-size:1.6rem;font-weight:800">${one.shown} of ${one.total}</div>${recoScore(one)}</div>
+      <div class="panel card"><div class="sub">Laptops at ${esc(one.branch)}</div><div style="font-size:1.6rem;font-weight:800">${one.online} online</div><div class="sub">${one.laptops} with Sales Tools</div></div>
+      <div class="panel card"><div class="sub">Banners on screen now</div><div style="font-size:1.6rem;font-weight:800">${one.banners}</div><div class="sub">${one.screens.filter(x=>!x.reco.length).length} not on the Reco Table</div></div></div>
+      <div class="panel" style="padding:14px;margin-bottom:16px"><div class="reco-grid"><div class="rh">Target market</div>${tiers.map(t=>`<div class="rh">${t}</div>`).join('')}
+      ${markets.map(m=>`<div class="rm">${esc(m)}</div>${tiers.map(t=>slotHtml(one.slots.find(x=>x.market===m&&x.tier===t))).join('')}`).join('')}</div></div>
+      <div class="panel list"><div class="mon-head" style="padding:12px 14px 0"><h2 class="section-title">Banners at ${esc(one.branch)} now</h2></div>
+      <table><thead><tr><th>Laptop</th><th>Banner on screen</th><th>Reco Table</th></tr></thead><tbody>${one.screens.length?one.screens.map(x=>`<tr><td><div class="laptop-name">${esc(x.sku||x.laptop)}</div>${x.sku?`<div class="sub">${esc(x.laptop)}</div>`:''}</td><td>${esc(x.item||'—')}</td><td>${x.reco.length?`<span class="check ok">✓ ${esc(x.reco.join(', '))}</span>`:'<span class="check warn">Not on the Reco Table</span>'}</td></tr>`).join(''):'<tr><td colspan="3"><div class="empty">No banner on an online laptop at this branch now.</div></td></tr>'}</tbody></table></div>`;
+    return;
+  }
+  const rows=reco.filter(b=>!show||b.status===show);
+  $('rBody').innerHTML=`<div class="cards"><div class="panel card"><div class="sub">Branches complete</div><div style="font-size:1.6rem;font-weight:800">${reco.length-bad} of ${reco.length}</div><div class="sub">Every Reco Table laptop on a banner</div></div>
+    <div class="panel card"><div class="sub">Not complete</div><div style="font-size:1.6rem;font-weight:800">${bad}</div><div class="sub">Click a branch to see what is missing</div></div></div>
+    <div class="panel list"><table><thead><tr><th>Branch</th><th>On a banner</th><th class="num">Online laptops</th><th>Not on a banner</th></tr></thead><tbody>${rows.length?rows.map(b=>`<tr class="reco-branch" data-reco="${esc(b.branch)}"><td class="c-branch"><span class="branch-name">${esc(b.branch)}</span></td><td>${recoScore(b)}</td><td class="num">${b.online} of ${b.laptops}</td><td class="sub" style="white-space:normal">${recoMissing(b)}</td></tr>`).join(''):'<tr><td colspan="4"><div class="empty">Nothing matches.</div></td></tr>'}</tbody></table></div>`;
+}
+$('rBranch').addEventListener('change',renderReco);
+$('rShow').addEventListener('change',renderReco);
+$('rBody').addEventListener('click',e=>{const row=e.target.closest('[data-reco]');if(row){$('rBranch').value=row.dataset.reco;renderReco();window.scrollTo(0,0)}});
 
 // ---- apps to test ----
 const unsaved=()=>{$('tmsg').textContent='Not saved yet.';$('tmsg').className='msg'};

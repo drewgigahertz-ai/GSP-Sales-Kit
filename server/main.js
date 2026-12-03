@@ -1115,6 +1115,8 @@ if (!app.requestSingleInstanceLock()) {
           const mine = (rows, field) => rows.filter((row) => String(row[field] || '').trim().toUpperCase() === b);
           return { table: mine(database.getRows('reco_table'), 'BR'), db: mine(database.getRows('reco_db'), 'branch') };
         },
+        // Every branch's (the Reco Table tab).
+        recoAll: () => ({ table: database.getRows('reco_table'), db: database.getRows('reco_db') }),
         getLogoPath: () => [path.join(app.getPath('userData'), 'logos', 'header.png'), path.join(__dirname, 'assets', 'header-logo.png')].find((file) => fs.existsSync(file)) || ''
       });
       backups = createBackupStore(path.join(app.getPath('userData'), 'backups'), database);

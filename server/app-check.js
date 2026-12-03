@@ -96,12 +96,13 @@ function readJson(file, fallback) {
 // getLogoPath(): the header logo file for the page's top bar (the LOGO sheet's, as on Sales Tools), or ''.
 // lastAccountFor(computerName): the account last signed in on that laptop ({ username, branch }) from the server's
 //   Devices list, or null. Used for the branch while nobody is signed in (sign-in page, or signed out by a restart).
-function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPath = () => '', lastAccountFor = () => null, listBranches = () => [], findSku = () => null, listSegments = () => [], showingFor = () => null, recoFor = () => null }) {
+function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPath = () => '', lastAccountFor = () => null, listBranches = () => [], findSku = () => null, listSegments = () => [], showingFor = () => null, recoFor = () => null, recoAll = () => null }) {
   // showingFor(name): what Sales Tools shows on that laptop now ({ text, since, idle, banner }, server/activity.js).
   // findSku(sku): that SKU in SalesKit's data ({ sku, brand, model, partNumber, segment }) or null, to compare it
   // with the brand and model Windows reports (laptop-sku.js); segment (LAPTOP DB's SEGMENT 2) picks its apps.
   // listSegments(): every SEGMENT 2 value in LAPTOP DB, for the page's app editor.
-  // recoFor(branch): that branch's Reco Table ({ table: RECO TABLE rows, db: DB sheet rows }) or null.
+  // recoFor(branch): that branch's Reco Table ({ table: RECO TABLE rows, db: DB sheet rows }) or null; recoAll():
+  // every branch's.
   fs.mkdirSync(dataDir, { recursive: true });
   const F = {
     settings: path.join(dataDir, 'settings.json'),
@@ -196,38 +197,64 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
   const segmentOf = (l) => text((skuEntry(l) || {}).segment, 60);
   // A laptop's branch: the one the admin set on the page, else the signed-in account's, else the account last
   // signed in on it (Devices list). source says which, for the page.
-  // Reco table check (part of the Daily check): is every Reco Table slot of the laptop's branch (each target market's
-  // Exceed / Meet / Budget) on a banner at the branch? A slot counts when its laptop (RECO TABLE's pick, or the DB
-  // sheet's laptop or one of its alternatives) is on the banner of an online laptop of that branch, this one included.
-  // { status: 'ok' | 'check', shown, total, missing: ['AAA Gamers · Exceed', ...], banners } or undefined (no Reco
-  // Table for the branch).
-  function recoCheck(l, branch, showing) {
-    let data = null;
-    try { data = branch ? recoFor(branch) : null; } catch { data = null; }
-    if (!data) return undefined;
+  // Reco Table (the Daily check's Reco table check and the Reco Table tab): is every Reco Table slot of a branch (each
+  // target market's Exceed / Meet / Budget) on a banner at the branch? A slot counts when its laptop (RECO TABLE's
+  // pick, or the DB sheet's laptop or one of its alternatives) is on the banner of an online laptop of that branch.
+  // The branch's slots from its Reco Table ({ table, db }): [{ name, market, tier, items: [{ sku, label, kind }] }]
+  // (kind: 'pick' RECO TABLE, 'db' the DB sheet's laptop, 'alt' an alternative), each laptop once.
+  function recoSlots(data) {
     const up = (v) => String(v || '').trim().toUpperCase();
     const slots = [];
     for (const [hierarchy, market] of RECO_MARKETS) {
       for (const tier of ['EXCEED', 'MEET', 'BUDGET']) {
-        const items = [
-          ...(data.table || []).filter((r) => up(r['TARGET MARKET']) === up(market) && up(r.TAG) === tier).map((r) => r['ITEM DESCRIPTION']),
-          ...(data.db || []).filter((r) => Number(r.hierarchy) === hierarchy && [tier, `ALTERNATIVE ${tier}`].includes(up(r.tag))).map((r) => r.item)
-        ].map(flatSku).filter(Boolean);
-        if (items.length) slots.push({ name: `${market} · ${tier[0]}${tier.slice(1).toLowerCase()}`, items });
+        const items = [];
+        const add = (label, kind) => { const sku = flatSku(label); if (sku && !items.some((i) => sameSku(i.sku, sku))) items.push({ sku, label: text(label, 160), kind }); };
+        for (const r of data.table || []) if (up(r['TARGET MARKET']) === up(market) && up(r.TAG) === tier) add(r['ITEM DESCRIPTION'], 'pick');
+        for (const r of data.db || []) if (Number(r.hierarchy) === hierarchy && up(r.tag) === tier) add(r.item, 'db');
+        for (const r of data.db || []) if (Number(r.hierarchy) === hierarchy && up(r.tag) === `ALTERNATIVE ${tier}`) add(r.item, 'alt');
+        const word = tier[0] + tier.slice(1).toLowerCase();
+        if (items.length) slots.push({ name: `${market} · ${word}`, market, tier: word, items });
       }
     }
-    if (!slots.length) return undefined;
-    // The banners on screen at the branch now: this laptop's (from its report) and the other online laptops'.
-    const banners = [];
-    const add = (s) => { const code = s && (s.kind || s.banner) ? flatSku(s.code) : ''; if (code) banners.push(code); };
-    add(showing);
+    return slots;
+  }
+  // What the online laptops of a branch show now: [{ laptop, sku, item, code }] (laptops showing no banner left out).
+  // skip: a laptop whose banner comes from its own report instead.
+  function bannersAt(branch, skip) {
+    const out = [];
     const now = Date.now();
-    for (const other of laptops.values()) {
-      if (other === l || now - other.lastSeen >= ONLINE_MS || branchOf(other).branch !== branch) continue;
-      try { add(showingFor(other.name)); } catch { /* not reported */ }
+    for (const l of laptops.values()) {
+      if (l === skip || now - l.lastSeen >= ONLINE_MS || branchOf(l).branch !== branch) continue;
+      let s = null;
+      try { s = showingFor(l.name); } catch { s = null; }
+      const banner = bannerOf(l, s);
+      if (banner) out.push(banner);
     }
-    const missing = slots.filter((slot) => !slot.items.some((item) => banners.some((code) => sameSku(item, code)))).map((slot) => slot.name);
-    return { status: missing.length ? 'check' : 'ok', shown: slots.length - missing.length, total: slots.length, missing, banners: banners.length };
+    return out;
+  }
+  const bannerOf = (l, s) => (s && (s.kind || s.banner) && flatSku(s.code) ? { laptop: l.name, sku: l.sku || '', item: text(s.item, 160), code: flatSku(s.code) } : null);
+  // A branch's slots against the banners: { status: 'ok' | 'check', shown, total, missing: [slot names], banners,
+  // slots: [{ name, market, tier, on: [laptop names], items: [{ label, kind, on }] }], screens: [{ laptop, sku, item,
+  // reco: slot names }] } or undefined (no Reco Table for the branch).
+  function recoStatus(data, banners) {
+    const slots = recoSlots(data || {});
+    if (!slots.length) return undefined;
+    const showing = (item) => banners.filter((b) => sameSku(item.sku, b.code));
+    const out = slots.map((slot) => {
+      const items = slot.items.map((item) => ({ label: item.label, kind: item.kind, on: showing(item).map((b) => b.laptop) }));
+      return { name: slot.name, market: slot.market, tier: slot.tier, on: [...new Set(items.flatMap((i) => i.on))], items };
+    });
+    const missing = out.filter((slot) => !slot.on.length).map((slot) => slot.name);
+    const screens = banners.map((b) => ({ laptop: b.laptop, sku: b.sku, item: b.item, reco: slots.filter((slot) => slot.items.some((i) => sameSku(i.sku, b.code))).map((slot) => slot.name) }));
+    return { status: missing.length ? 'check' : 'ok', shown: out.length - missing.length, total: out.length, missing, banners: banners.length, slots: out, screens };
+  }
+  // The Daily check's part: this laptop's banner from its report, the branch's other online laptops' from now.
+  function recoCheck(l, branch, showing) {
+    let data = null;
+    try { data = branch ? recoFor(branch) : null; } catch { data = null; }
+    const mine = bannerOf(l, showing);
+    const r = data ? recoStatus(data, [...(mine ? [mine] : []), ...bannersAt(branch, l)]) : undefined;
+    return r && { status: r.status, shown: r.shown, total: r.total, missing: r.missing, banners: r.banners };
   }
 
   function branchOf(l) {
@@ -476,6 +503,21 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
       response.writeHead(200, { 'Cache-Control': 'no-store', 'Content-Type': 'text/csv; charset=utf-8' });
       response.end(`\ufeff${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`);
       return;
+    }
+    // Reco Table tab: every branch with a Reco Table, live ({ branches: [{ branch, laptops, online, ...recoStatus }] }).
+    if (route === '/app-check/api/reco' && request.method === 'GET') {
+      let all = null;
+      try { all = recoAll(); } catch { all = null; }
+      if (!all) return send(response, 200, { branches: [] });
+      const up = (v) => String(v || '').trim().toUpperCase();
+      const names = [...new Set([...(all.table || []).map((r) => up(r.BR)), ...(all.db || []).map((r) => up(r.branch))].filter(Boolean))].sort();
+      const now = Date.now();
+      const branches = names.map((branch) => {
+        const mine = [...laptops.values()].filter((l) => branchOf(l).branch === branch);
+        const r = recoStatus({ table: (all.table || []).filter((row) => up(row.BR) === branch), db: (all.db || []).filter((row) => up(row.branch) === branch) }, bannersAt(branch));
+        return r && { branch, laptops: mine.length, online: mine.filter((l) => now - l.lastSeen < ONLINE_MS).length, ...r };
+      }).filter(Boolean);
+      return send(response, 200, { branches });
     }
     if (route === '/app-check/api/state' && request.method === 'GET') {
       const now = Date.now();
