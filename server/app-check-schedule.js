@@ -7,6 +7,13 @@
 // tests in runs.jsonl).
 
 const JOBS = ['daily', 'apps'];
+// Several schedules of each kind (server 1.0.78): ids 'daily', 'apps' (the first ones) and 'daily-<x>', 'apps-<x>'
+// added on the Schedules tab, each with its own days, times and laptops. The kind comes from the id, so checks of a
+// schedule deleted since still count as a Daily check or App tests. Sales Tools runs whatever ids it is sent.
+const JOB_ID = /^(daily|apps)(-[a-z0-9]{1,12})?$/;
+const kindOf = (id) => (String(id || '').startsWith('apps') ? 'apps' : 'daily');
+const jobIds = (schedules) => Object.keys(schedules || {}).filter((k) => JOB_ID.test(k) && schedules[k] && typeof schedules[k] === 'object');
+const MAX_SCHEDULES = 20;
 const JOB_LABEL = { daily: 'Daily check', apps: 'App tests', manual: 'Manual app test' };
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -22,7 +29,8 @@ const DEFAULTS = {
 };
 
 // A schedule as saved: days 0 (Sunday) to 6, start before end, and who it is for.
-function cleanSchedule(job, value, before = {}) {
+function cleanSchedule(id, value, before = {}) {
+  const job = kindOf(id);
   const base = { ...DEFAULTS[job], ...(value && typeof value === 'object' ? value : {}) };
   const days = [...new Set((Array.isArray(base.days) ? base.days : []).map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort();
   let start = time(base.start, DEFAULTS[job].start);
@@ -32,6 +40,9 @@ function cleanSchedule(job, value, before = {}) {
   const list = (items, max) => [...new Set((Array.isArray(items) ? items : []).map((x) => text(x, 80)).filter(Boolean))].slice(0, max);
   const enabled = Boolean(base.enabled);
   return {
+    kind: job,
+    // A name to tell schedules apart ("MEGA afternoon"); empty: the kind's label.
+    name: text(base.name, 40),
     enabled,
     days,
     start,
@@ -43,13 +54,16 @@ function cleanSchedule(job, value, before = {}) {
       laptops: list(scope.laptops, 500)
     },
     // Since when it is on: days before that are not "Not checked".
-    enabledAt: enabled ? (before.enabled && before.enabledAt ? before.enabledAt : new Date().toISOString()) : null
+    enabledAt: enabled ? (before && before.enabled && before.enabledAt ? before.enabledAt : new Date().toISOString()) : null
   };
 }
 
 function cleanSchedules(value, before = {}) {
   const out = {};
-  for (const job of JOBS) out[job] = cleanSchedule(job, value && value[job], before[job]);
+  // The schedules sent (in their order), or the two first ones when there are none (a new server, or every
+  // schedule deleted).
+  const ids = jobIds(value).slice(0, MAX_SCHEDULES);
+  for (const id of ids.length ? ids : JOBS) out[id] = cleanSchedule(id, value && value[id], before && before[id]);
   const idle = Math.round(Number(value && value.idleMinutes));
   out.idleMinutes = Number.isFinite(idle) && idle >= 1 && idle <= 60 ? idle : 5;
   return out;
@@ -67,10 +81,10 @@ function inScope(schedule, name, branch) {
 // how long it must be idle before apps are tested.
 function scheduleFor(schedules, name, branch) {
   const jobs = [];
-  for (const id of JOBS) {
+  for (const id of jobIds(schedules)) {
     const s = schedules[id];
     if (!s.enabled || !s.days.length || !inScope(s, name, branch)) continue;
-    const checks = id === 'daily' ? ['banner', 'desktop', ...(s.includeApps ? ['apps'] : [])] : ['apps'];
+    const checks = kindOf(id) === 'daily' ? ['banner', 'desktop', ...(s.includeApps ? ['apps'] : [])] : ['apps'];
     jobs.push({ id, days: s.days, start: s.start, end: s.end, checks });
   }
   return { idleMinutes: schedules.idleMinutes, jobs };
@@ -82,7 +96,7 @@ function todayFor(schedules, laptop, checks, now = new Date()) {
   const date = localDate(now);
   const minutes = now.getHours() * 60 + now.getMinutes();
   const out = {};
-  for (const id of JOBS) {
+  for (const id of jobIds(schedules)) {
     const s = schedules[id];
     if (!s.enabled || !inScope(s, laptop.name, laptop.branch)) continue;
     if (!s.days.includes(now.getDay())) { out[id] = { status: 'off' }; continue; }
@@ -121,13 +135,14 @@ function recoCell(r) {
 
 function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, result = '', segmentFor = () => '' }) {
   const inRange = (date) => (!from || date >= from) && (!to || date <= to);
-  const wanted = (job, br) => (!type || type === job) && (!branch || br === branch);
+  const wanted = (job, br) => (!type || type === kindOf(job)) && (!branch || br === branch);
   const header = ['Date', 'Time', 'Check', 'Started by', 'Branch', 'Laptop SKU', 'Laptop', 'Computer name', 'Status', 'Reason', 'Banner', 'Banner on screen', 'Desktop', 'Reco table', 'Desktop: not allowed', 'Desktop: missing', 'Wi-Fi', 'Apps passed', 'Test result'];
   const rows = []; // { base, apps: [{ target, status, ms, detail }], note }
   for (const c of checks) {
-    if (!inRange(c.date) || !wanted(c.job, c.branch)) continue;
+    // Removed on the History tab: not listed (but still counts as reported for the Not checked rows below).
+    if (c.removed || !inRange(c.date) || !wanted(c.job, c.branch)) continue;
     const t = new Date(c.time);
-    rows.push({ ts: t.getTime(), apps: c.apps || [], note: c.appsNote || '', base: [c.date, t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), JOB_LABEL[c.job] || c.job, c.trigger === 'now' ? 'Run now (App Tests page)' : 'Schedule',
+    rows.push({ ts: t.getTime(), apps: c.apps || [], note: c.appsNote || '', base: [c.date, t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), JOB_LABEL[kindOf(c.job)], c.trigger === 'now' ? 'Run now (App Tests page)' : 'Schedule',
       c.branch, c.sku || '', [c.make, c.model].filter(Boolean).join(' '), c.laptop, STATUS_LABEL[c.status] || c.status, c.reason || '',
       c.banner ? (c.banner.status === 'match' ? 'Pass' : c.banner.status === 'none' ? '' : 'Fail') : '', c.banner ? c.banner.item || '' : '',
       desktopCell(c.desktop), recoCell(c.reco),
@@ -136,7 +151,7 @@ function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, res
   // Manual tests (Run test on the Laptops tab); scheduled ones are in the checks above.
   if (!type || type === 'manual') {
     for (const run of runs) {
-      if (run.job) continue;
+      if (run.job || run.removed) continue;
       const t = new Date(run.startedAt || run.time);
       const date = localDate(t);
       if (!inRange(date) || (branch && run.branch !== branch)) continue;
@@ -146,9 +161,9 @@ function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, res
   }
   // Scheduled checks with no report at all: each day in the range the schedule was on, for the laptops it is for now.
   const today = localDate();
-  for (const id of JOBS) {
+  for (const id of jobIds(schedules)) {
     const s = schedules[id];
-    if (!s.enabledAt || (type && type !== id)) continue;
+    if (!s.enabledAt || (type && type !== kindOf(id))) continue;
     const first = localDate(new Date(s.enabledAt));
     const start = new Date(`${from && from > first ? from : first}T00:00:00`);
     const last = to && to < today ? to : today;
@@ -161,7 +176,7 @@ function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, res
       for (const l of laptops) {
         if (!inScope(s, l.name, l.branch) || (branch && l.branch !== branch)) continue;
         if (checks.some((c) => c.laptop === l.name && c.job === id && c.date === date && c.trigger !== 'now')) continue;
-        rows.push({ ts: day.getTime(), apps: [], note: '', base: [date, '', JOB_LABEL[id], 'Schedule', l.branch, l.sku || '', [l.make, l.model].filter(Boolean).join(' '), l.name, 'Not checked', 'No report: Sales Tools was closed or the laptop was off', '', '', '', '', '', '', ''] });
+        rows.push({ ts: day.getTime(), apps: [], note: '', base: [date, '', JOB_LABEL[kindOf(id)], 'Schedule', l.branch, l.sku || '', [l.make, l.model].filter(Boolean).join(' '), l.name, 'Not checked', 'No report: Sales Tools was closed or the laptop was off', '', '', '', '', '', '', ''] });
       }
     }
   }
@@ -189,4 +204,4 @@ function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, res
   return [[...withSegment(keep.map((i) => header[i]), 'Segment'), ...header.slice(-2), ...appNames], ...out];
 }
 
-module.exports = { JOBS, cleanSchedules, scheduleFor, todayFor, csvRows, localDate, inScope };
+module.exports = { JOBS, JOB_ID, kindOf, jobIds, cleanSchedules, scheduleFor, todayFor, csvRows, localDate, inScope };

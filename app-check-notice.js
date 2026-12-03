@@ -119,7 +119,9 @@
 
   // ---- Header chip: "Daily check today 1:45–1:55 PM", "Checked today ✓", "Next check Sat 1:00 PM" ----
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const NAMES = { daily: 'Daily check', apps: 'App tests' };
+  // By the schedule's kind: the server can send several of each ('daily-x', 'apps-x', server 1.0.78).
+  const KIND_NAMES = { daily: 'Daily check', apps: 'App tests' };
+  const NAMES = new Proxy(KIND_NAMES, { get: (t, id) => t[String(id).split('-')[0]] || 'Check' });
   const clock = (hhmm) => {
     const [h, m] = String(hhmm).split(':').map(Number);
     return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;

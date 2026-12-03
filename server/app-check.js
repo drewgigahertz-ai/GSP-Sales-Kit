@@ -8,7 +8,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { compareSku, compareBanner } = require('../electron/laptop-sku');
-const { cleanSchedules, scheduleFor, todayFor, csvRows, localDate } = require('./app-check-schedule');
+const { cleanSchedules, scheduleFor, todayFor, csvRows, localDate, JOB_ID, kindOf, jobIds } = require('./app-check-schedule');
 
 const ONLINE_MS = 20 * 1000;
 // Reco Table target markets by DB hierarchy (as on Sales Tools' Reco Table, saleskit.html getSmtTargetMarket).
@@ -325,8 +325,11 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
         const full = l.command === 'check:test';
         const id = full ? 'daily' : l.command.slice(6);
         l.command = null;
-        const s = schedules[id];
-        const checksOf = full || (id === 'daily' && s.includeApps) ? ['banner', 'desktop', 'apps'] : id === 'daily' ? ['banner', 'desktop'] : ['apps'];
+        // Run test uses the first Daily check's times; a schedule deleted since asks nothing.
+        const s = schedules[id] || (full ? cleanSchedules({}).daily : null);
+        if (!s) return reply({ command: null });
+        const daily = kindOf(id) === 'daily';
+        const checksOf = full || (daily && s.includeApps) ? ['banner', 'desktop', 'apps'] : daily ? ['banner', 'desktop'] : ['apps'];
         return reply({ command: 'check', job: { id, days: [0, 1, 2, 3, 4, 5, 6], start: s.start, end: s.end, checks: checksOf } });
       }
       // A laptop busy with a test gets the command on its next check-in after the test.
@@ -367,8 +370,9 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
         time: Number.isNaN(Date.parse(body.time)) ? new Date().toISOString() : new Date(body.time).toISOString(),
         stoppedOnLaptop: Boolean(body.stoppedOnLaptop),
         stoppedByAdmin: Boolean(body.stoppedByAdmin) || undefined,
-        // A scheduled check's app tests ('daily' or 'apps'); none for a test started from the Laptops tab.
-        job: ['daily', 'apps'].includes(body.job) ? body.job : undefined,
+        // A scheduled check's app tests (its schedule id: 'daily', 'apps', 'daily-x'...); none for a test started from
+        // the Laptops tab.
+        job: JOB_ID.test(String(body.job || '')) ? body.job : undefined,
         results: body.results.slice(0, 40).map((r) => ({ target: text(r && r.target), app: text(r && r.app, 120), status: text(r && r.status, 20), detail: text(r && r.detail, 300) }))
       };
       // How long it ran: the server timed this test while it ran (results come just before the "finish" step).
@@ -395,7 +399,8 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
     // { phase: 'done' | 'interrupted' | 'missed', job, date, trigger, wifi, reason, showing, desktop, apps } → saved.
     if (route === 'check') {
       const l = touch(body, user, device, body.phase !== 'missed');
-      const job = ['daily', 'apps'].includes(body.job) ? body.job : '';
+      // The schedule's id (any Daily check or App tests schedule, also one deleted since).
+      const job = JOB_ID.test(String(body.job || '')) ? body.job : '';
       if (!job) return { status: 400, body: { error: 'Unknown check.' } };
       if (body.phase === 'start') {
         return { status: 200, body: { ok: true, targets: targetsForSegment(targets, segmentOf(l)).map(({ segments, ...t }) => t), demoFolder } };
@@ -426,7 +431,7 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
         wifi: text(body.wifi, 120) || undefined
       };
       if (body.phase !== 'missed') {
-        if (job === 'daily') {
+        if (kindOf(job) === 'daily') {
           // The banner on screen at the check (what Sales Tools reported), against the laptop's SKU.
           const s = body.showing && typeof body.showing === 'object' ? body.showing : {};
           const banner = { banner: Boolean(s.kind), code: text(s.code), item: text(s.item, 160) };
@@ -542,6 +547,7 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
       const lastRun = new Map();
       // Each laptop's last test, with every app's result, for the list's app columns.
       for (const run of history) {
+        if (run.removed) continue;
         const seen = lastRun.get(run.laptop);
         if (seen && Date.parse(seen.time) > Date.parse(run.time)) continue; // a late result of an older test
         lastRun.set(run.laptop, { time: run.time, pass: passed(run), stoppedOnLaptop: run.stoppedOnLaptop, stoppedByAdmin: run.stoppedByAdmin, startedAt: run.startedAt, durationMs: run.durationMs, results: run.results });
@@ -550,6 +556,7 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
       // about it, so the result before it counts). { laptop: { app: { status, time } } }.
       const appStatus = new Map();
       for (const run of history) {
+        if (run.removed) continue;
         const byApp = appStatus.get(run.laptop) || {};
         for (const r of run.results) {
           if (!r.target || r.status === 'stopped') continue;
@@ -589,7 +596,7 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
       let branches = [];
       try { branches = listBranches(); } catch { /* no database yet */ }
       branches = [...new Set(['HO', ...branches, ...list.map((l) => l.branch)].filter(Boolean).map((b) => String(b).toUpperCase()))].sort();
-      return send(response, 200, { now: Date.now(), me: user.displayName, laptops: list, branches, history: [...history].sort((a, b) => Date.parse(b.time) - Date.parse(a.time)).slice(0, 100), targets, segments, demoFolder, desktopAllowed, dataDir, schedules, checks: checks.slice(-300).reverse() });
+      return send(response, 200, { now: Date.now(), me: user.displayName, laptops: list, branches, history: history.filter((h) => !h.removed).sort((a, b) => Date.parse(b.time) - Date.parse(a.time)).slice(0, 100), targets, segments, demoFolder, desktopAllowed, dataDir, schedules, checks: checks.filter((c) => !c.removed).slice(-300).reverse() });
     }
     if (request.method !== 'POST') return send(response, 404, { error: 'Not found.' });
     const body = await readBody(request);
@@ -645,27 +652,51 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
       log('info', `${user.displayName} changed the apps to test`);
       return send(response, 200, { ok: true, targets, demoFolder, desktopAllowed });
     }
-    // { schedules: { daily, apps, idleMinutes } } from the Schedules tab.
+    // { schedules: { daily, apps, 'daily-x', ..., idleMinutes } } from the Schedules tab.
     if (route === '/app-check/api/schedules') {
       schedules = cleanSchedules(body.schedules, schedules);
       saveSettings();
-      const say = (id, label) => {
+      const say = (id) => {
         const s = schedules[id];
+        const label = `${kindOf(id) === 'daily' ? 'Daily check' : 'App tests'}${s.name ? ` "${s.name}"` : ''}`;
         if (!s.enabled) return `${label} off`;
         const who = s.scope.mode === 'all' ? 'all laptops' : s.scope.mode === 'branches' ? `${s.scope.branches.length} branch(es)` : `${s.scope.laptops.length} laptop(s)`;
         return `${label} ${s.start}-${s.end} on ${who}`;
       };
-      log('info', `${user.displayName} changed the schedules: ${say('daily', 'Daily check')}; ${say('apps', 'App tests')}`);
+      log('info', `${user.displayName} changed the schedules: ${jobIds(schedules).map(say).join('; ')}`);
       return send(response, 200, { ok: true, schedules });
     }
     // { job, laptops }: run that check now on online laptops (for trying a schedule out).
     if (route === '/app-check/api/checknow') {
-      const job = ['daily', 'apps'].includes(body.job) ? body.job : '';
+      const job = JOB_ID.test(String(body.job || '')) && schedules[body.job] ? body.job : '';
       const names = (Array.isArray(body.laptops) ? body.laptops : []).map((n) => text(n, 80));
       const started = job ? names.filter((n) => laptops.has(n) && !running(laptops.get(n))) : [];
       for (const n of started) laptops.get(n).command = `check:${job}`;
-      if (started.length) log('info', `${user.displayName} ran the ${job === 'daily' ? 'daily check' : 'scheduled app tests'} now on ${started.length === 1 ? started[0] : `${started.length} laptops`}`);
+      if (started.length) log('info', `${user.displayName} ran the ${kindOf(job) === 'daily' ? 'daily check' : 'scheduled app tests'}${job && schedules[job].name ? ` "${schedules[job].name}"` : ''} now on ${started.length === 1 ? started[0] : `${started.length} laptops`}`);
       return send(response, started.length ? 200 : 404, started.length ? { ok: true, started: started.length } : { error: 'No laptop to run it on.' });
+    }
+    // { check: { laptop, time }, run: { laptop, time } }: Remove on a History row. The lines stay in the files marked
+    // removed, so a removed scheduled check still counts as reported (the CSV does not list that day as Not checked)
+    // but no longer shows on the page, in the CSV, on the Laptops tab or in Monitoring.
+    if (route === '/app-check/api/remove') {
+      const key = (x) => (x && typeof x === 'object' ? `${text(x.laptop, 80)}|${text(x.time, 40)}` : '');
+      const want = { [F.checks]: key(body.check), [F.runs]: key(body.run) };
+      let removed = 0;
+      for (const [file, k] of Object.entries(want)) {
+        if (!k || k === '|') continue;
+        const list = file === F.checks ? checks : history;
+        for (const item of list) if (`${item.laptop}|${item.time}` === k && !item.removed) { item.removed = true; removed++; }
+        let changed = false;
+        const lines = readLines(file).map((item) => {
+          if (`${item.laptop}|${item.time}` !== k || item.removed) return item;
+          changed = true;
+          return { ...item, removed: true, removedBy: user.displayName, removedAt: new Date().toISOString() };
+        });
+        if (changed) fs.writeFileSync(file, lines.map((item) => JSON.stringify(item)).join('\n') + '\n');
+      }
+      if (!removed) return send(response, 404, { error: 'Already removed.' });
+      log('info', `${user.displayName} removed a History row (${text(body.check ? body.check.laptop : body.run && body.run.laptop, 80)})`);
+      return send(response, 200, { ok: true });
     }
     if (route === '/app-check/api/clear') {
       for (const file of [F.runs, F.csv, F.checks]) fs.rmSync(file, { force: true });
