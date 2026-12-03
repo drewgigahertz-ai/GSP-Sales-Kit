@@ -1109,6 +1109,12 @@ if (!app.requestSingleInstanceLock()) {
         findSku: (sku) => currentSkuIndex().bySku.get(skuKey(sku)) || null,
         // LAPTOP DB's SEGMENT 2 values, for choosing which apps each segment is tested on.
         listSegments: () => [...new Set([...currentSkuIndex().bySku.values()].map((c) => c.segment).filter(Boolean))],
+        // A branch's Reco Table (RECO TABLE sheet and DB sheet rows), for the Daily check's Reco table check.
+        recoFor: (branch) => {
+          const b = String(branch || '').trim().toUpperCase();
+          const mine = (rows, field) => rows.filter((row) => String(row[field] || '').trim().toUpperCase() === b);
+          return { table: mine(database.getRows('reco_table'), 'BR'), db: mine(database.getRows('reco_db'), 'branch') };
+        },
         getLogoPath: () => [path.join(app.getPath('userData'), 'logos', 'header.png'), path.join(__dirname, 'assets', 'header-logo.png')].find((file) => fs.existsSync(file)) || ''
       });
       backups = createBackupStore(path.join(app.getPath('userData'), 'backups'), database);

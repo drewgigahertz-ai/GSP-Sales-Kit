@@ -595,7 +595,7 @@ function historyRows(){
     const run=runs.find(r=>!used.has(r)&&r.job===c.job&&r.laptop===c.laptop&&Math.abs(Date.parse(r.time)-Date.parse(c.time))<3*3600000);
     if(run)used.add(run);
     rows.push({id:'c|'+c.laptop+'|'+c.time,kind:c.job,trigger:c.trigger,time:(run&&run.startedAt)||c.time,branch:c.branch,laptop:c.laptop,sku:c.sku,make:c.make,model:c.model,
-      status:ST_LABEL[c.status]||c.status,statusCls:c.status,reason:c.reason,banner:c.banner,desktop:c.desktop,wifi:c.wifi,results:(run?run.results:c.apps)||[],note:c.appsNote,
+      status:ST_LABEL[c.status]||c.status,statusCls:c.status,reason:c.reason,banner:c.banner,desktop:c.desktop,reco:c.reco,wifi:c.wifi,results:(run?run.results:c.apps)||[],note:c.appsNote,
       durationMs:run&&run.durationMs});
   }
   for(const r of runs){
@@ -606,10 +606,12 @@ function historyRows(){
   }
   return rows.sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));
 }
+// Reco table: ✓ 15/15, or ✗ 4/15 with the slots not on a banner in the tooltip.
+const recoBadge=r=>!r||!r.total?'<span class="none">—</span>':r.status==='ok'?`<span class="check ok" title="Every Reco Table laptop is on a banner (${r.banners} banners at the branch)">✓ ${r.shown}/${r.total}</span>`:`<span class="check bad" title="${esc(`Not on a banner (${r.banners} banners at the branch):\n`+r.missing.join('\n'))}">✗ ${r.shown}/${r.total}</span>`;
 const rowResult=h=>h.results.length?(pass(h)?'PASS':'CHECK'):'';
 function historyTable(rows,head,body){
-  const apps=appColumns(rows),cols=10+apps.length,none='<span class="none">—</span>';
-  head.innerHTML=`<tr><th>When</th><th>Check</th><th>Branch</th><th>Laptop</th><th>Status</th><th>Banner</th><th>Desktop</th>${apps.map(a=>`<th class="c-app">${esc(a)}</th>`).join('')}<th>Test</th><th>Run time</th><th>Wi-Fi</th></tr>`;
+  const apps=appColumns(rows),cols=11+apps.length,none='<span class="none">—</span>';
+  head.innerHTML=`<tr><th>When</th><th>Check</th><th>Branch</th><th>Laptop</th><th>Status</th><th>Banner</th><th>Desktop</th><th title="Every Reco Table laptop of the branch (each target market's Exceed, Meet and Budget, or one of its alternatives) on a banner at the branch at the Daily check">Reco table</th>${apps.map(a=>`<th class="c-app">${esc(a)}</th>`).join('')}<th>Test</th><th>Run time</th><th>Wi-Fi</th></tr>`;
   body.innerHTML=rows.map(h=>{
     const open=openHist.has(h.id)&&h.results.length,b=h.banner&&BANNER[h.banner.status],d=h.desktop,test=rowResult(h);
     const cell=a=>{const r=h.results.find(x=>x.target===a);return r?badge(r.status,r.detail)+(r.ms!==undefined?`<span class="dur">${dur(r.ms)}</span>`:''):none};
@@ -620,6 +622,7 @@ function historyTable(rows,head,body){
       <td><span class="status s-${esc(h.statusCls)}">${esc(h.status)}</span>${h.reason?`<div class="sub" style="white-space:normal">${esc(h.reason)}</div>`:''}</td>
       <td>${b?`<span class="check ${b[0]}" title="${esc(h.banner.item||'')}">${b[1]}</span>`:none}</td>
       <td>${d?(d.status==='ok'?'<span class="check ok">✓ Correct</span>':d.status==='check'?`<span class="check bad" title="${esc([d.extra.length&&'Not allowed: '+d.extra.join(', '),d.missing.length&&'Missing: '+d.missing.join(', ')].filter(Boolean).join('\n'))}">✗ Not correct</span>`:'<span class="none">Not reported</span>'):none}</td>
+      <td>${recoBadge(h.reco)}</td>
       ${apps.map(a=>`<td class="c-app">${cell(a)}</td>`).join('')}
       <td>${test?badge(test):h.note?`<span class="sub" style="white-space:normal">${esc(h.note)}</span>`:none}</td>
       <td class="total" style="white-space:nowrap">${h.durationMs?dur(h.durationMs):none}</td>
@@ -821,7 +824,7 @@ $('desktopAllowed').addEventListener('input',unsaved);
 
 // ---- schedules ----
 const DAYS=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-const JOB_INFO={daily:{title:'Daily check',sub:'Banner on screen and desktop. Tick "Include app tests" to test the apps too.'},apps:{title:'App tests',sub:'The apps on the Apps to test tab, on their own schedule.'}};
+const JOB_INFO={daily:{title:'Daily check',sub:'Banner on screen, desktop, and the Reco table check (every Reco Table laptop of the branch on a banner at the branch). Tick "Include app tests" to test the apps too.'},apps:{title:'App tests',sub:'The apps on the Apps to test tab, on their own schedule.'}};
 let sched=null,schedDirty=false;const schedSearch={daily:'',apps:''};
 // Chosen laptops: the branch whose laptops the list shows ('' = every branch, NO_BRANCH = branch unknown).
 const schedBranch={daily:'',apps:''},NO_BRANCH=' none';

@@ -114,10 +114,15 @@ function desktopCell(d) {
   return typeof d.need === 'number' && d.need > 0 ? `${label} (${d.need - (d.missing || []).length}/${d.need})` : label;
 }
 
+// Reco table in the CSV: Pass when every Reco Table slot of the branch was on a banner, Fail otherwise, with the score.
+function recoCell(r) {
+  return r && r.total ? `${r.status === 'ok' ? 'Pass' : 'Fail'} (${r.shown}/${r.total})` : '';
+}
+
 function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, result = '', segmentFor = () => '' }) {
   const inRange = (date) => (!from || date >= from) && (!to || date <= to);
   const wanted = (job, br) => (!type || type === job) && (!branch || br === branch);
-  const header = ['Date', 'Time', 'Check', 'Started by', 'Branch', 'Laptop SKU', 'Laptop', 'Computer name', 'Status', 'Reason', 'Banner', 'Banner on screen', 'Desktop', 'Desktop: not allowed', 'Desktop: missing', 'Wi-Fi', 'Apps passed', 'Test result'];
+  const header = ['Date', 'Time', 'Check', 'Started by', 'Branch', 'Laptop SKU', 'Laptop', 'Computer name', 'Status', 'Reason', 'Banner', 'Banner on screen', 'Desktop', 'Reco table', 'Desktop: not allowed', 'Desktop: missing', 'Wi-Fi', 'Apps passed', 'Test result'];
   const rows = []; // { base, apps: [{ target, status, ms, detail }], note }
   for (const c of checks) {
     if (!inRange(c.date) || !wanted(c.job, c.branch)) continue;
@@ -125,7 +130,7 @@ function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, res
     rows.push({ ts: t.getTime(), apps: c.apps || [], note: c.appsNote || '', base: [c.date, t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), JOB_LABEL[c.job] || c.job, c.trigger === 'now' ? 'Run now (App Tests page)' : 'Schedule',
       c.branch, c.sku || '', [c.make, c.model].filter(Boolean).join(' '), c.laptop, STATUS_LABEL[c.status] || c.status, c.reason || '',
       c.banner ? (c.banner.status === 'match' ? 'Pass' : c.banner.status === 'none' ? '' : 'Fail') : '', c.banner ? c.banner.item || '' : '',
-      desktopCell(c.desktop),
+      desktopCell(c.desktop), recoCell(c.reco),
       c.desktop ? (c.desktop.extra || []).join(', ') : '', c.desktop ? (c.desktop.missing || []).join(', ') : '', c.wifi || ''] });
   }
   // Manual tests (Run test on the Laptops tab); scheduled ones are in the checks above.
@@ -136,7 +141,7 @@ function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, res
       const date = localDate(t);
       if (!inRange(date) || (branch && run.branch !== branch)) continue;
       rows.push({ ts: t.getTime(), apps: run.results || [], note: '', base: [date, t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), JOB_LABEL.manual, 'Run test (App Tests page)', run.branch, run.sku || '', [run.make, run.model].filter(Boolean).join(' '), run.laptop,
-        run.stoppedOnLaptop ? 'Stopped on the laptop' : run.stoppedByAdmin ? 'Cancelled' : 'Done', '', '', '', '', '', '', ''] });
+        run.stoppedOnLaptop ? 'Stopped on the laptop' : run.stoppedByAdmin ? 'Cancelled' : 'Done', '', '', '', '', '', '', '', ''] });
     }
   }
   // Scheduled checks with no report at all: each day in the range the schedule was on, for the laptops it is for now.
@@ -156,7 +161,7 @@ function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, res
       for (const l of laptops) {
         if (!inScope(s, l.name, l.branch) || (branch && l.branch !== branch)) continue;
         if (checks.some((c) => c.laptop === l.name && c.job === id && c.date === date && c.trigger !== 'now')) continue;
-        rows.push({ ts: day.getTime(), apps: [], note: '', base: [date, '', JOB_LABEL[id], 'Schedule', l.branch, l.sku || '', [l.make, l.model].filter(Boolean).join(' '), l.name, 'Not checked', 'No report: Sales Tools was closed or the laptop was off', '', '', '', '', '', ''] });
+        rows.push({ ts: day.getTime(), apps: [], note: '', base: [date, '', JOB_LABEL[id], 'Schedule', l.branch, l.sku || '', [l.make, l.model].filter(Boolean).join(' '), l.name, 'Not checked', 'No report: Sales Tools was closed or the laptop was off', '', '', '', '', '', '', ''] });
       }
     }
   }
@@ -179,7 +184,7 @@ function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, res
   const segmentOf = (sku) => { if (!sku) return ''; if (!segments.has(sku)) { let v = ''; try { v = segmentFor(sku) || ''; } catch {} segments.set(sku, v); } return segments.get(sku); };
   const out = rows.map((r) => {
     const passed = r.apps.filter((a) => a.status === 'ok').length;
-    return [...withSegment(keep.map((i) => r.base[i]), segmentOf(r.base[header.indexOf('Laptop SKU')])), r.apps.length ? `${passed} of ${r.apps.length}` : r.note, resultOf(r), ...appNames.map((name) => cell(r.apps.find((a) => a.target === name)))];
+    return [...withSegment(keep.map((i) => r.base[i]), segmentOf(r.base[header.indexOf('Laptop SKU')])), r.apps.length ? `${passed} of ${r.apps.length}` : '', resultOf(r), ...appNames.map((name) => cell(r.apps.find((a) => a.target === name)))];
   });
   return [[...withSegment(keep.map((i) => header[i]), 'Segment'), ...header.slice(-2), ...appNames], ...out];
 }
