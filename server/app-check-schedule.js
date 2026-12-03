@@ -112,6 +112,13 @@ function todayFor(schedules, laptop, checks, now = new Date()) {
   return out;
 }
 
+// How a saved check reads on the History tab and in the CSV: the app tests part of a Daily check ('apps', sent after
+// the banner and desktop part) carries no screen, so it has no banner, desktop or Reco table result (checks saved
+// before server 1.0.79 got "No banner on screen" and a Reco table score there). Returns view(check).
+function checkView() {
+  return (c) => (c.part === 'apps' ? { ...c, banner: undefined, desktop: undefined, reco: undefined } : c);
+}
+
 const STATUS_LABEL = { done: 'Done', interrupted: 'Stopped: laptop used', missed: 'Not checked', nocheck: 'Not checked' };
 
 // The CSV rows for checks and manual tests between from and to ("YYYY-MM-DD", both included): one row per check or
@@ -138,9 +145,11 @@ function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, res
   const wanted = (job, br) => (!type || type === kindOf(job)) && (!branch || br === branch);
   const header = ['Date', 'Time', 'Check', 'Started by', 'Branch', 'Laptop SKU', 'Laptop', 'Computer name', 'Status', 'Reason', 'Banner', 'Banner on screen', 'Desktop', 'Reco table', 'Desktop: not allowed', 'Desktop: missing', 'Wi-Fi', 'Apps passed', 'Test result'];
   const rows = []; // { base, apps: [{ target, status, ms, detail }], note }
-  for (const c of checks) {
+  const view = checkView(checks);
+  for (const saved of checks) {
     // Removed on the History tab: not listed (but still counts as reported for the Not checked rows below).
-    if (c.removed || !inRange(c.date) || !wanted(c.job, c.branch)) continue;
+    if (saved.removed || !inRange(saved.date) || !wanted(saved.job, saved.branch)) continue;
+    const c = view(saved);
     const t = new Date(c.time);
     rows.push({ ts: t.getTime(), apps: c.apps || [], note: c.appsNote || '', base: [c.date, t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), JOB_LABEL[kindOf(c.job)], c.trigger === 'now' ? 'Run now (App Tests page)' : 'Schedule',
       c.branch, c.sku || '', [c.make, c.model].filter(Boolean).join(' '), c.laptop, STATUS_LABEL[c.status] || c.status, c.reason || '',
@@ -204,4 +213,4 @@ function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, res
   return [[...withSegment(keep.map((i) => header[i]), 'Segment'), ...header.slice(-2), ...appNames], ...out];
 }
 
-module.exports = { JOBS, JOB_ID, kindOf, jobIds, cleanSchedules, scheduleFor, todayFor, csvRows, localDate, inScope };
+module.exports = { JOBS, JOB_ID, kindOf, jobIds, checkView, cleanSchedules, scheduleFor, todayFor, csvRows, localDate, inScope };

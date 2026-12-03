@@ -8,7 +8,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { compareSku, compareBanner } = require('../electron/laptop-sku');
-const { cleanSchedules, scheduleFor, todayFor, csvRows, localDate, JOB_ID, kindOf, jobIds } = require('./app-check-schedule');
+const { cleanSchedules, scheduleFor, todayFor, csvRows, localDate, JOB_ID, kindOf, jobIds, checkView } = require('./app-check-schedule');
 
 const ONLINE_MS = 20 * 1000;
 // Reco Table target markets by DB hierarchy (as on Sales Tools' Reco Table, saleskit.html getSmtTargetMarket).
@@ -431,7 +431,8 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
         wifi: text(body.wifi, 120) || undefined
       };
       if (body.phase !== 'missed') {
-        if (kindOf(job) === 'daily') {
+        // Banner, desktop and Reco table: the Daily check's first part only (the app tests part sends no screen).
+        if (kindOf(job) === 'daily' && check.part !== 'apps') {
           // The banner on screen at the check (what Sales Tools reported), against the laptop's SKU.
           const s = body.showing && typeof body.showing === 'object' ? body.showing : {};
           const banner = { banner: Boolean(s.kind), code: text(s.code), item: text(s.item, 160) };
@@ -596,7 +597,7 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
       let branches = [];
       try { branches = listBranches(); } catch { /* no database yet */ }
       branches = [...new Set(['HO', ...branches, ...list.map((l) => l.branch)].filter(Boolean).map((b) => String(b).toUpperCase()))].sort();
-      return send(response, 200, { now: Date.now(), me: user.displayName, laptops: list, branches, history: history.filter((h) => !h.removed).sort((a, b) => Date.parse(b.time) - Date.parse(a.time)).slice(0, 100), targets, segments, demoFolder, desktopAllowed, dataDir, schedules, checks: checks.filter((c) => !c.removed).slice(-300).reverse() });
+      return send(response, 200, { now: Date.now(), me: user.displayName, laptops: list, branches, history: history.filter((h) => !h.removed).sort((a, b) => Date.parse(b.time) - Date.parse(a.time)).slice(0, 100), targets, segments, demoFolder, desktopAllowed, dataDir, schedules, checks: ((view) => checks.filter((c) => !c.removed).slice(-300).reverse().map(view))(checkView(checks)) });
     }
     if (request.method !== 'POST') return send(response, 404, { error: 'Not found.' });
     const body = await readBody(request);
