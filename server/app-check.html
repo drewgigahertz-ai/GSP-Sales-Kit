@@ -308,30 +308,22 @@ code{background:var(--ghz-soft);padding:1px 5px;border-radius:5px;font-size:.85e
     </div>
 
 
-    <div class="panel">
-      <div class="mon-head"><h2 class="section-title">Export CSV</h2><span class="section-sub">Every scheduled and manual check and test, one row each, with a column per app, for Excel (the same file as Export CSV on the History tab)</span></div>
-      <div class="export">
-        <label>From<input type="date" id="xFrom"></label>
-        <label>To<input type="date" id="xTo"></label>
-        <label>Branch<select class="branch-filter" id="xBranch"><option value="">All branches</option></select></label>
-        <label>Check<select id="xType"><option value="">All checks</option><option value="daily">Daily check</option><option value="apps">App tests (scheduled)</option><option value="manual">Manual app tests</option></select></label>
-        <button class="btn" id="xGo">Export CSV</button>
-      </div>
-    </div>
   </section>
 
   <!-- HISTORY -->
   <section data-view="history" hidden>
     <div class="toolbar">
       <div class="toolbar-left">
+        <label class="field">From <input type="date" id="hFrom"></label>
+        <label class="field">To <input type="date" id="hTo"></label>
         <label class="field">Branch <select class="branch-filter" id="hBranch"><option value="">All branches</option></select></label>
         <label class="field">Check <select id="hType"><option value="">All checks</option><option value="daily">Daily check</option><option value="apps">App tests (scheduled)</option><option value="manual">Manual app tests</option></select></label>
         <label class="field">Result <select id="hResult"><option value="">All</option><option value="PASS">PASS</option><option value="CHECK">CHECK</option></select></label>
       </div>
-      <div class="toolbar-right"><button class="btn light" id="download" title="Every scheduled and manual check and test, one row each with a column per app (the same file as Export CSV on the Schedules tab). Follows the Branch and Result filters.">Export CSV</button><button class="btn danger" id="clearBtn">Clear history</button></div>
+      <div class="toolbar-right"><button class="btn light" id="download" title="The checks and tests shown below, one row each with a column per app, for Excel. Follows all the filters (dates, Branch, Check and Result).">Export CSV</button><button class="btn danger" id="clearBtn">Clear history</button></div>
     </div>
     <div class="panel list"><table><thead id="hhead"></thead><tbody id="hist"></tbody></table><div class="empty" id="hempty">No checks or tests yet.</div></div>
-    <div class="legend">Every scheduled check (daily check, app tests) and every manual test from the Laptops tab, newest first: the same rows as Export CSV. Run test on the Laptops tab runs the same check as the schedules (banner, desktop, then the apps; laptops older than Sales Tools 1.0.43 only test the apps). Click a row with app tests to see each app's message.</div>
+    <div class="legend">Every scheduled check (daily check, app tests) and every manual test from the Laptops tab, newest first. Export CSV downloads the rows that match the filters above. Run test on the Laptops tab runs the same check as the schedules (banner, desktop, then the apps; laptops older than Sales Tools 1.0.43 only test the apps). Click a row with app tests to see each app's message.</div>
     <div class="path" id="dir"></div>
   </section>
 </main>
@@ -636,10 +628,10 @@ function historyTable(rows,head,body){
   }).join('');
 }
 function renderHistory(){
-  const b=$('hBranch').value,type=$('hType').value,res=$('hResult').value,all=historyRows();
+  const b=$('hBranch').value,type=$('hType').value,res=$('hResult').value,from=$('hFrom').value,to=$('hTo').value,all=historyRows();
   const checks=(state.history||[]).filter(h=>!pass(h)&&Date.now()-Date.parse(h.time)<86400000).length;
   $('countCheck').textContent=checks;$('countCheck').hidden=!checks;$('countCheck').title='Tests needing a check in the last 24 hours';
-  const rows=all.filter(h=>(!b||h.branch===b)&&(!type||h.kind===type)&&(!res||rowResult(h)===res));
+  const rows=all.filter(h=>{const day=ymd(new Date(h.time));return(!from||day>=from)&&(!to||day<=to)&&(!b||h.branch===b)&&(!type||h.kind===type)&&(!res||rowResult(h)===res)});
   historyTable(rows,$('hhead'),$('hist'));
   $('hempty').hidden=rows.length>0;
   $('hempty').textContent=all.length?'Nothing matches the filters.':'No checks or tests yet.';
@@ -647,17 +639,24 @@ function renderHistory(){
 }
 $('hist').addEventListener('click',e=>{const row=e.target.closest('tr[data-hist]');if(!row)return;const k=row.dataset.hist;openHist.has(k)?openHist.delete(k):openHist.add(k);renderHistory()});
 $('hType').addEventListener('change',renderHistory);
+$('hFrom').addEventListener('change',renderHistory);
+$('hTo').addEventListener('change',renderHistory);
+// Dates: from the first of the month to today when the page opens.
+const ymd=x=>`${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`;
+{const t=new Date();$('hTo').value=ymd(t);$('hFrom').value=ymd(new Date(t.getFullYear(),t.getMonth(),1))}
 
 $('hBranch').addEventListener('change',renderHistory);
 $('hResult').addEventListener('change',renderHistory);
 $('clearBtn').addEventListener('click',async()=>{if(confirm('Delete the whole test history (also results.csv on the server)? This cannot be undone.')){await api('clear',{}).catch(()=>{});load()}});
 $('download').addEventListener('click',async()=>{
-  // The same file as the Schedules tab's Export CSV (scheduled and manual tests, one row each), with this tab's filters.
-  const r=await fetch('/app-check/api/checks.csv?'+new URLSearchParams({branch:$('hBranch').value,result:$('hResult').value}),{headers:{'X-SalesKit-Session':key}});
+  // The checks and tests the History filters show (dates, branch, check, result), one row each.
+  const f={from:$('hFrom').value,to:$('hTo').value,branch:$('hBranch').value,type:$('hType').value,result:$('hResult').value};
+  const r=await fetch('/app-check/api/checks.csv?'+new URLSearchParams(f),{headers:{'X-SalesKit-Session':key}});
   if(r.status===401)return showSignin('Please sign in again.');
   const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());
-  const hb=$('hBranch').value,hr=$('hResult').value;
-  a.download=`app-checks-${[hb&&hb.replace(/[^A-Za-z0-9]+/g,'-'),hr].filter(Boolean).map(x=>x+'-').join('')}all-to-${new Date().toISOString().slice(0,10)}.csv`;document.body.append(a);a.click();a.remove();
+  const slug=x=>x.replace(/[^A-Za-z0-9]+/g,'-').replace(/^-|-$/g,'');
+  const parts=[f.branch&&slug(f.branch),f.type&&slug($('hType').selectedOptions[0].textContent).toLowerCase(),f.result,`${f.from||'all'}-to-${f.to||ymd(new Date())}`].filter(Boolean);
+  a.download=`app-checks-${parts.join('-')}.csv`;document.body.append(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 });
 
@@ -915,16 +914,5 @@ $('saveSched').addEventListener('click',async()=>{
   }
   else{$('smsg').textContent=r.error||'Could not save.';$('smsg').className='msg bad'}
 });
-// Export: from the first of the month to today by default.
-{const t=new Date(),p=n=>String(n).padStart(2,'0'),d=x=>`${x.getFullYear()}-${p(x.getMonth()+1)}-${p(x.getDate())}`;$('xTo').value=d(t);$('xFrom').value=d(new Date(t.getFullYear(),t.getMonth(),1))}
-$('xGo').addEventListener('click',async()=>{
-  const q=new URLSearchParams({from:$('xFrom').value,to:$('xTo').value,branch:$('xBranch').value,type:$('xType').value});
-  const r=await fetch('/app-check/api/checks.csv?'+q,{headers:{'X-SalesKit-Session':key}});
-  if(r.status===401)return showSignin('Please sign in again.');
-  const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());
-  a.download=`app-checks-${$('xFrom').value||'all'}-to-${$('xTo').value||'today'}.csv`;document.body.append(a);a.click();a.remove();
-  setTimeout(()=>URL.revokeObjectURL(a.href),5000);
-});
-
 if(key)showApp();else showSignin();
 </script></body></html>
