@@ -173,15 +173,20 @@ function createAppCheck({ request, getUser, getWindow, readShortcutLink, userDat
     return desktop.wanted || signature !== desktop.sent ? { list: desktop.list, signature } : null;
   }
 
+  let showingWanted = false;
   async function poll() {
     // Keeps checking in during a test, so the web page shows the laptop online; commands wait until it ends.
     // (The server knows the signed-in user and branch from the session.)
     const desk = desktopToSend();
-    const reply = await post('poll', { laptop, version, busy: state.running || Boolean(job), scheduleKey: schedule.key || '', ...(desk ? { desktop: desk.list } : {}) }, 5000);
+    // What Sales Tools shows, when the server asked for it (it lost it, e.g. after it restarted).
+    let showing = null;
+    if (showingWanted) { try { showing = getActivity(); } catch { showing = null; } }
+    const reply = await post('poll', { laptop, version, busy: state.running || Boolean(job), scheduleKey: schedule.key || '', ...(desk ? { desktop: desk.list } : {}), ...(showing ? { showing } : {}) }, 5000);
     if (!reply) return;
     if (reply.schedule && typeof reply.schedule === 'object') saveSchedule(reply.schedule);
     if (desk) desktop.sent = desk.signature;
     desktop.wanted = Boolean(reply.needDesktop);
+    showingWanted = Boolean(reply.needShowing);
     // During a test the only command is "stop" (Cancel test on the App Tests page).
     if (state.running) {
       if (reply.command === 'stop') stop('admin');

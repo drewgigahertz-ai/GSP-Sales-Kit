@@ -28,8 +28,13 @@ button,input,select{font:inherit}
 .btn-header:hover{background:rgba(255,255,255,.2)}
 .nav-tabs-dashboard{display:flex;align-items:flex-end;gap:6px;overflow-x:auto;padding-top:2px}
 .nav-tab-ghz{padding:9px 22px;font-size:.8rem;font-weight:800;letter-spacing:.5px;text-transform:uppercase;color:var(--ink);background:rgba(255,255,255,.9);border:1px solid rgba(255,255,255,.3);border-bottom:0;border-radius:10px 10px 0 0;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:8px;transition:transform .15s ease,background .15s ease}
-.nav-tab-ghz:hover:not(.active){background:#fff;transform:translateY(-1px)}
-.nav-tab-ghz.active{background:var(--bg);color:var(--ink-strong);font-weight:900;border-radius:12px 12px 0 0;box-shadow:0 -2px 10px rgba(0,0,0,.08)}
+.nav-tab-ghz:not(.active){background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.22)}
+.nav-tab-ghz:hover:not(.active){background:rgba(255,255,255,.28);transform:translateY(-1px)}
+.nav-tab-ghz:not(.active) .tab-count:not(.alert){background:#fff;color:var(--ghz-blue)}
+.nav-tab-ghz.active{position:relative;background:var(--bg);color:var(--ghz-blue);font-weight:900;border-color:var(--bg);border-radius:12px 12px 0 0;padding-top:12px;padding-bottom:12px;box-shadow:inset 0 4px 0 var(--ghz-btn),0 -2px 12px rgba(0,0,0,.18)}
+.nav-tab-ghz:focus-visible{outline:3px solid #ffd54a;outline-offset:2px}
+.nav-tab-ghz .key{font-size:.62rem;font-weight:700;letter-spacing:0;opacity:.6;border:1px solid currentColor;border-radius:4px;padding:0 4px}
+@media (max-width:1399px){.nav-tab-ghz .key{display:none}}
 .tab-count{min-width:20px;padding:1px 7px;border-radius:999px;background:var(--ghz-blue);color:#fff;font-size:.7rem;font-weight:800;letter-spacing:0}
 .tab-count.alert{background:var(--bad)}
 
@@ -238,12 +243,12 @@ code{background:var(--ghz-soft);padding:1px 5px;border-radius:5px;font-size:.85e
     <div class="header-actions" id="who" hidden><button class="btn-header" id="logout">Sign out</button></div>
   </div>
   <nav class="nav-tabs-dashboard" role="tablist" id="tabs" hidden>
-    <button class="nav-tab-ghz active" role="tab" data-tab="laptops">Laptops <span class="tab-count" id="countOnline" hidden></span></button>
-    <button class="nav-tab-ghz" role="tab" data-tab="monitor">Monitoring</button>
-    <button class="nav-tab-ghz" role="tab" data-tab="reco">Reco Table <span class="tab-count alert" id="countReco" hidden></span></button>
-    <button class="nav-tab-ghz" role="tab" data-tab="apps">Apps to test</button>
-    <button class="nav-tab-ghz" role="tab" data-tab="schedules">Schedules</button>
-    <button class="nav-tab-ghz" role="tab" data-tab="history">History <span class="tab-count alert" id="countCheck" hidden></span></button>
+    <button class="nav-tab-ghz active" role="tab" data-tab="laptops" title="Laptops (Alt+1)" aria-keyshortcuts="Alt+1">Laptops<span class="key" aria-hidden="true">Alt+1</span> <span class="tab-count" id="countOnline" hidden></span></button>
+    <button class="nav-tab-ghz" role="tab" data-tab="monitor" title="Monitoring (Alt+2)" aria-keyshortcuts="Alt+2">Monitoring<span class="key" aria-hidden="true">Alt+2</span></button>
+    <button class="nav-tab-ghz" role="tab" data-tab="reco" title="Reco Table (Alt+3)" aria-keyshortcuts="Alt+3">Reco Table<span class="key" aria-hidden="true">Alt+3</span> <span class="tab-count alert" id="countReco" hidden></span></button>
+    <button class="nav-tab-ghz" role="tab" data-tab="apps" title="Apps to test (Alt+4)" aria-keyshortcuts="Alt+4">Apps to test<span class="key" aria-hidden="true">Alt+4</span></button>
+    <button class="nav-tab-ghz" role="tab" data-tab="schedules" title="Schedules (Alt+5)" aria-keyshortcuts="Alt+5">Schedules<span class="key" aria-hidden="true">Alt+5</span></button>
+    <button class="nav-tab-ghz" role="tab" data-tab="history" title="History (Alt+6)" aria-keyshortcuts="Alt+6">History<span class="key" aria-hidden="true">Alt+6</span> <span class="tab-count alert" id="countCheck" hidden></span></button>
   </nav>
 </div>
 
@@ -296,11 +301,11 @@ code{background:var(--ghz-soft);padding:1px 5px;border-radius:5px;font-size:.85e
   <!-- RECO TABLE -->
   <section data-view="reco" hidden>
     <div class="toolbar">
-      <div><h2 class="section-title">Reco Table</h2><div class="section-sub">Live: is every laptop on each branch's Reco Table on a banner at the branch? From the banners on the branch's online laptops now.</div></div>
+      <div><h2 class="section-title">Reco Table</h2><div class="section-sub">Live: is every laptop on each branch's Reco Table on a banner at the branch? From the banners on the branch's laptops now; an offline laptop counts with the last banner it reported today.</div></div>
       <div class="toolbar-right"><label class="field">Branch <select id="rBranch"><option value="">All branches</option></select></label><label class="field">Show <select id="rShow"><option value="">All</option><option value="check">Not complete</option><option value="ok">Complete</option></select></label></div>
     </div>
     <div id="rBody"><div class="panel"><div class="empty">Loading...</div></div></div>
-    <div class="legend">Each branch's Reco Table has a laptop for every target market's Exceed, Meet and Budget (RECO TABLE sheet), with the DB sheet's laptop and alternatives. A slot is on a banner when one of its laptops is on the Banner, Clearance or Sales Kit screen of an online laptop at that branch (Sales Tools open, checked in within 20 seconds). The Daily check saves the same check in History (Reco table column).</div>
+    <div class="legend">Each branch's Reco Table has a laptop for every target market's Exceed, Meet and Budget (RECO TABLE sheet), with the DB sheet's laptop and alternatives. A slot is on a banner when one of its laptops is on the Banner, Clearance or Sales Kit screen of a laptop at that branch. An online laptop (Sales Tools open, checked in within 20 seconds) counts with what it shows now; an offline one (no Wi-Fi, Sales Tools closed) with the last banner it reported, if it checked in today. After the server restarts, an offline laptop counts again once it reports. The Daily check saves the same check in History (Reco table column).</div>
   </section>
 
   <!-- APPS TO TEST -->
@@ -436,6 +441,24 @@ function openTab(name){
   if(name==='reco')setTimeout(()=>loadReco(true));
 }
 $('tabs').addEventListener('click',e=>{const t=e.target.closest('[data-tab]');if(t)openTab(t.dataset.tab)});
+// Shortcut keys: Alt+1 ... Alt+6 open the tabs in order (anywhere on the page, once signed in); with a tab focused,
+// Left / Right / Home / End move to the next tab.
+const tabButtons=()=>[...document.querySelectorAll('.nav-tab-ghz')];
+document.addEventListener('keydown',e=>{
+  if($('tabs').hidden)return;
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&/^Digit[1-9]$/.test(e.code)){
+    const t=tabButtons()[Number(e.code.slice(5))-1];
+    if(t){e.preventDefault();openTab(t.dataset.tab);t.focus()}
+    return;
+  }
+  const at=tabButtons().indexOf(document.activeElement);
+  if(at<0||e.altKey||e.ctrlKey||e.metaKey)return;
+  const list=tabButtons(),go={ArrowRight:at+1,ArrowLeft:at-1,Home:0,End:list.length-1}[e.key];
+  if(go===undefined)return;
+  e.preventDefault();
+  const t=list[(go+list.length)%list.length];
+  openTab(t.dataset.tab);t.focus();
+});
 openTab(location.hash.slice(1));
 
 // The app columns: the apps in the list, then any other app that shows up in a result.
@@ -632,7 +655,7 @@ function historyRows(){
   return rows.sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));
 }
 // Reco table: ✓ 15/15, or ✗ 4/15 with the slots not on a banner in the tooltip.
-const recoBadge=r=>!r||!r.total?'<span class="none">—</span>':r.status==='ok'?`<span class="check ok" title="Every Reco Table laptop is on a banner (${r.banners} banners at the branch)">✓ ${r.shown}/${r.total}</span>`:`<span class="check bad" title="${esc(`Not on a banner (${r.banners} banners at the branch):\n`+r.missing.join('\n'))}">✗ ${r.shown}/${r.total}</span>`;
+const recoBadge=r=>!r||!r.total?'<span class="none">—</span>':r.status==='ok'?`<span class="check ok" title="Every Reco Table laptop is on a banner (${r.banners} banners at the branch${r.offline?`, ${r.offline} from offline laptops`:''})">✓ ${r.shown}/${r.total}</span>`:`<span class="check bad" title="${esc(`Not on a banner (${r.banners} banners at the branch${r.offline?`, ${r.offline} from offline laptops`:''}):\n`+r.missing.join('\n'))}">✗ ${r.shown}/${r.total}</span>`;
 const rowResult=h=>h.results.length?(pass(h)?'PASS':'CHECK'):'';
 function historyTable(rows,head,body){
   const apps=appColumns(rows),cols=11+apps.length,none='<span class="none">—</span>';
@@ -802,6 +825,8 @@ const recoScore=b=>`<span class="check ${b.status==='ok'?'ok':'bad'}">${b.status
 // Not on a banner, by target market: 'AAA Gamers: Meet, Budget · Entry-level: Exceed'.
 const recoMissing=b=>{if(!b.missing.length)return'—';if(!b.laptops)return'No laptop with Sales Tools at this branch';if(!b.online)return'No laptop online';const by={};for(const x of b.slots)if(!x.on.length)(by[x.market]=by[x.market]||[]).push(x.tier);return Object.entries(by).map(([m,t])=>`<strong>${esc(m)}</strong>: ${t.length===3?'all':esc(t.join(', '))}`).join(' · ')};
 const KIND={pick:'Reco',db:'DB',alt:'Alt'};
+// A laptop's name, with (offline, last seen 10:32) when its banner is the last one it reported.
+const recoOn=(name,seen)=>seen&&seen[name]?`${name} (offline, last seen ${new Date(seen[name]).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})})`:name;
 function renderReco(){
   if(!reco)return;
   const sel=$('rBranch'),cur=sel.value,names=reco.map(b=>b.branch);
@@ -815,14 +840,14 @@ function renderReco(){
   if(one){
     const markets=[...new Set(one.slots.map(x=>x.market))],tiers=['Exceed','Meet','Budget'];
     const slotHtml=x=>!x?'<div class="reco-slot"><span class="none">Not on the Reco Table</span></div>':`<div class="reco-slot ${x.on.length?'ok':'bad'}"><span class="rt">${esc(x.tier)}</span>${x.on.length?'<span class="check ok">✓ On a banner</span>':'<span class="check bad">✗ Not on a banner</span>'}
-      <ul>${x.items.map(i=>`<li class="${i.on.length?'on':''}"><span class="k">${KIND[i.kind]||''}</span>${esc(i.label.replace(/^LAP-/,''))}${i.on.length?`<span class="by">On ${esc(i.on.join(', '))}</span>`:''}</li>`).join('')}</ul></div>`;
+      <ul>${x.items.map(i=>`<li class="${i.on.length?'on':''}"><span class="k">${KIND[i.kind]||''}</span>${esc(i.label.replace(/^LAP-/,''))}${i.on.length?`<span class="by">On ${esc(i.on.map(n=>recoOn(n,one.seen)).join(', '))}</span>`:''}</li>`).join('')}</ul></div>`;
     $('rBody').innerHTML=`<div class="cards"><div class="panel card"><div class="sub">Reco Table on a banner</div><div style="font-size:1.6rem;font-weight:800">${one.shown} of ${one.total}</div>${recoScore(one)}</div>
       <div class="panel card"><div class="sub">Laptops at ${esc(one.branch)}</div><div style="font-size:1.6rem;font-weight:800">${one.online} online</div><div class="sub">${one.laptops} with Sales Tools</div></div>
-      <div class="panel card"><div class="sub">Banners on screen now</div><div style="font-size:1.6rem;font-weight:800">${one.banners}</div><div class="sub">${one.screens.filter(x=>!x.reco.length).length} not on the Reco Table</div></div></div>
+      <div class="panel card"><div class="sub">Banners on screen now</div><div style="font-size:1.6rem;font-weight:800">${one.banners}</div><div class="sub">${one.screens.filter(x=>!x.reco.length).length} not on the Reco Table${one.offline?` · ${one.offline} from offline laptops`:''}</div></div></div>
       <div class="panel" style="padding:14px;margin-bottom:16px"><div class="reco-grid"><div class="rh">Target market</div>${tiers.map(t=>`<div class="rh">${t}</div>`).join('')}
       ${markets.map(m=>`<div class="rm">${esc(m)}</div>${tiers.map(t=>slotHtml(one.slots.find(x=>x.market===m&&x.tier===t))).join('')}`).join('')}</div></div>
       <div class="panel list"><div class="mon-head" style="padding:12px 14px 0"><h2 class="section-title">Banners at ${esc(one.branch)} now</h2></div>
-      <table><thead><tr><th>Laptop</th><th>Banner on screen</th><th>Reco Table</th></tr></thead><tbody>${one.screens.length?one.screens.map(x=>`<tr><td><div class="laptop-name">${esc(x.sku||x.laptop)}</div>${x.sku?`<div class="sub">${esc(x.laptop)}</div>`:''}</td><td>${esc(x.item||'—')}</td><td>${x.reco.length?`<span class="check ok">✓ ${esc(x.reco.join(', '))}</span>`:'<span class="check warn">Not on the Reco Table</span>'}</td></tr>`).join(''):'<tr><td colspan="3"><div class="empty">No banner on an online laptop at this branch now.</div></td></tr>'}</tbody></table></div>`;
+      <table><thead><tr><th>Laptop</th><th>Banner on screen</th><th>Reco Table</th></tr></thead><tbody>${one.screens.length?one.screens.map(x=>`<tr><td><div class="laptop-name">${esc(x.sku||x.laptop)}</div>${x.sku?`<div class="sub">${esc(x.laptop)}</div>`:''}${x.offline?`<div class="sub">Offline, last seen ${esc(new Date(x.lastSeen).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}))} (last banner it reported)</div>`:''}</td><td>${esc(x.item||'—')}</td><td>${x.reco.length?`<span class="check ok">✓ ${esc(x.reco.join(', '))}</span>`:'<span class="check warn">Not on the Reco Table</span>'}</td></tr>`).join(''):'<tr><td colspan="3"><div class="empty">No banner on a laptop at this branch now.</div></td></tr>'}</tbody></table></div>`;
     return;
   }
   const rows=reco.filter(b=>!show||b.status===show);

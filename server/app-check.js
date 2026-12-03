@@ -96,11 +96,13 @@ function readJson(file, fallback) {
 // getLogoPath(): the header logo file for the page's top bar (the LOGO sheet's, as on Sales Tools), or ''.
 // lastAccountFor(computerName): the account last signed in on that laptop ({ username, branch }) from the server's
 //   Devices list, or null. Used for the branch while nobody is signed in (sign-in page, or signed out by a restart).
-function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPath = () => '', lastAccountFor = () => null, listBranches = () => [], findSku = () => null, listSegments = () => [], showingFor = () => null, recoFor = () => null, recoAll = () => null }) {
+function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPath = () => '', lastAccountFor = () => null, listBranches = () => [], findSku = () => null, listSegments = () => [], showingFor = () => null, recoFor = () => null, recoAll = () => null, recordShowing = () => {} }) {
   // showingFor(name): what Sales Tools shows on that laptop now ({ text, since, idle, banner }, server/activity.js).
   // findSku(sku): that SKU in SalesKit's data ({ sku, brand, model, partNumber, segment }) or null, to compare it
   // with the brand and model Windows reports (laptop-sku.js); segment (LAPTOP DB's SEGMENT 2) picks its apps.
   // listSegments(): every SEGMENT 2 value in LAPTOP DB, for the page's app editor.
+  // recordShowing(name, user, showing): what Sales Tools shows on that laptop, sent with a check-in (Devices → "Showing
+  // now", as if the laptop had reported it).
   // recoFor(branch): that branch's Reco Table ({ table: RECO TABLE rows, db: DB sheet rows }) or null; recoAll():
   // every branch's.
   fs.mkdirSync(dataDir, { recursive: true });
@@ -218,23 +220,29 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
     }
     return slots;
   }
-  // What the online laptops of a branch show now: [{ laptop, sku, item, code }] (laptops showing no banner left out).
+  // What the laptops of a branch show: [{ laptop, sku, item, code, offline, lastSeen }] (laptops showing no banner
+  // left out). An offline laptop (no Wi-Fi, Sales Tools closed) counts with the last banner it reported, when it
+  // checked in today; offline: true and lastSeen say so. The server keeps that last report until it restarts.
   // skip: a laptop whose banner comes from its own report instead.
   function bannersAt(branch, skip) {
     const out = [];
     const now = Date.now();
+    const today = new Date(now).toDateString();
     for (const l of laptops.values()) {
-      if (l === skip || now - l.lastSeen >= ONLINE_MS || branchOf(l).branch !== branch) continue;
+      if (l === skip || !l.lastSeen || branchOf(l).branch !== branch) continue;
+      const offline = now - l.lastSeen >= ONLINE_MS;
+      if (offline && new Date(l.lastSeen).toDateString() !== today) continue;
       let s = null;
       try { s = showingFor(l.name); } catch { s = null; }
       const banner = bannerOf(l, s);
-      if (banner) out.push(banner);
+      if (banner) out.push(offline ? { ...banner, offline: true, lastSeen: l.lastSeen } : banner);
     }
     return out;
   }
   const bannerOf = (l, s) => (s && (s.kind || s.banner) && flatSku(s.code) ? { laptop: l.name, sku: l.sku || '', item: text(s.item, 160), code: flatSku(s.code) } : null);
   // A branch's slots against the banners: { status: 'ok' | 'check', shown, total, missing: [slot names], banners,
-  // slots: [{ name, market, tier, on: [laptop names], items: [{ label, kind, on }] }], screens: [{ laptop, sku, item,
+  // offline (banners from offline laptops), seen ({ laptop: lastSeen } of those laptops), slots: [{ name, market,
+  // tier, on: [laptop names], items: [{ label, kind, on }] }], screens: [{ laptop, sku, item, offline, lastSeen,
   // reco: slot names }] } or undefined (no Reco Table for the branch).
   function recoStatus(data, banners) {
     const slots = recoSlots(data || {});
@@ -245,16 +253,18 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
       return { name: slot.name, market: slot.market, tier: slot.tier, on: [...new Set(items.flatMap((i) => i.on))], items };
     });
     const missing = out.filter((slot) => !slot.on.length).map((slot) => slot.name);
-    const screens = banners.map((b) => ({ laptop: b.laptop, sku: b.sku, item: b.item, reco: slots.filter((slot) => slot.items.some((i) => sameSku(i.sku, b.code))).map((slot) => slot.name) }));
-    return { status: missing.length ? 'check' : 'ok', shown: out.length - missing.length, total: out.length, missing, banners: banners.length, slots: out, screens };
+    const screens = banners.map((b) => ({ laptop: b.laptop, sku: b.sku, item: b.item, offline: Boolean(b.offline), lastSeen: b.lastSeen || 0, reco: slots.filter((slot) => slot.items.some((i) => sameSku(i.sku, b.code))).map((slot) => slot.name) }));
+    const off = banners.filter((b) => b.offline);
+    return { status: missing.length ? 'check' : 'ok', shown: out.length - missing.length, total: out.length, missing, banners: banners.length, offline: off.length, seen: Object.fromEntries(off.map((b) => [b.laptop, b.lastSeen])), slots: out, screens };
   }
-  // The Daily check's part: this laptop's banner from its report, the branch's other online laptops' from now.
+  // The Daily check's part: this laptop's banner from its report, the branch's other laptops' from now (offline ones:
+  // their last banner today).
   function recoCheck(l, branch, showing) {
     let data = null;
     try { data = branch ? recoFor(branch) : null; } catch { data = null; }
     const mine = bannerOf(l, showing);
     const r = data ? recoStatus(data, [...(mine ? [mine] : []), ...bannersAt(branch, l)]) : undefined;
-    return r && { status: r.status, shown: r.shown, total: r.total, missing: r.missing, banners: r.banners };
+    return r && { status: r.status, shown: r.shown, total: r.total, missing: r.missing, banners: r.banners, offline: r.offline };
   }
 
   function branchOf(l) {
@@ -291,10 +301,18 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
         l.desktop = { items: cleanDesktop(body.desktop), at: Date.now() };
         laptopsDirty = true;
       }
+      // What Sales Tools shows (1.0.55+), sent when the server asked for it with needShowing: the laptop reports its
+      // screen only when it changes, so after the server restarted it does not know what a laptop that stays on the
+      // same banner shows. Only while someone is signed in (as the laptop's own reports).
+      if (user && body.showing && typeof body.showing === 'object') {
+        try { recordShowing(l.name, user, body.showing); } catch { /* not recorded */ }
+      }
+      let needShowing = false;
+      try { needShowing = Boolean(user) && !showingFor(l.name); } catch { needShowing = false; }
       // The laptop's schedule (Sales Tools 1.0.43+), sent when it is not the one the laptop already has.
       const mine = scheduleFor(schedules, l.name, branchOf(l).branch);
       const scheduleKey = JSON.stringify(mine);
-      const reply = (answer) => ({ status: 200, body: { ...answer, needDesktop: !l.desktop, ...(body.scheduleKey !== scheduleKey ? { schedule: { ...mine, key: scheduleKey } } : {}) } });
+      const reply = (answer) => ({ status: 200, body: { ...answer, needDesktop: !l.desktop, needShowing, ...(body.scheduleKey !== scheduleKey ? { schedule: { ...mine, key: scheduleKey } } : {}) } });
       // Cancel test on the page: a testing laptop (1.0.36+) stops after the app it is on; one that already
       // finished has nothing to stop.
       if (l.command === 'stop') {

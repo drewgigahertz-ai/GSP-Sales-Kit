@@ -1105,6 +1105,10 @@ if (!app.requestSingleInstanceLock()) {
         listBranches: () => database.listBranches(),
         // What the laptop shows now (Devices → "Showing now"): { text, since, idle, banner } or null.
         showingFor: (name) => (activity ? activity.liveFor(deviceKey('', { name })) : null),
+        // What the laptop shows, sent with its App Tests check-in when the server did not know it.
+        recordShowing: (name, user, report) => {
+          if (activity && activity.record(deviceKey('', { name }), user, report)) pushDevices();
+        },
         // A Laptop SKU in SalesKit's data (made again when the data changes), to compare with the laptop's model.
         findSku: (sku) => currentSkuIndex().bySku.get(skuKey(sku)) || null,
         // LAPTOP DB's SEGMENT 2 values, for choosing which apps each segment is tested on.
