@@ -558,6 +558,19 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
         }
         appStatus.set(run.laptop, byApp);
       }
+      // Where each laptop's Laptop SKU is on its branch's Reco Table: [{ market, tier }] (pick, DB laptop or
+      // alternative), for choosing Reco Table laptops to test or schedule. Each branch's Reco Table read once.
+      const slotsOf = new Map();
+      const recoOf = (l, branch) => {
+        const sku = flatSku(l.sku);
+        if (!sku || !branch) return [];
+        if (!slotsOf.has(branch)) {
+          let data = null;
+          try { data = recoFor(branch); } catch { data = null; }
+          slotsOf.set(branch, data ? recoSlots(data) : []);
+        }
+        return slotsOf.get(branch).filter((slot) => slot.items.some((i) => sameSku(i.sku, sku))).map((slot) => ({ market: slot.market, tier: slot.tier }));
+      };
       const list = [...laptops.values()]
         .map((l) => ({ l, ...branchOf(l) }))
         .sort((a, b) => (a.branch || '~').localeCompare(b.branch || '~') || a.l.name.localeCompare(b.l.name))
@@ -567,7 +580,7 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
           try { showing = now - l.lastSeen < ONLINE_MS ? showingFor(l.name) : null; } catch { /* not reported */ }
           // Is the banner on screen this laptop's own (its Laptop SKU)?
           if (showing && showing.banner) showing = { ...showing, check: compareBanner(showing, l.sku, skuEntry(l)).status };
-          return { today: todayFor(schedules, { name: l.name, branch }, checks), showing, name: l.name, branch, branchSource: source, user: l.user, version: l.version, make: l.make, model: l.model, sku: l.sku || '', skuCheck: skuCheckOf(l), desktop: desktopCheck(l), segment, apps: targetsForSegment(targets, segment).map((t) => t.name), online: now - l.lastSeen < ONLINE_MS, lastSeen: l.lastSeen, current: l.current, waiting: Boolean(l.command), last: lastRun.get(l.name) || null, appStatus: appStatus.get(l.name) || {} };
+          return { today: todayFor(schedules, { name: l.name, branch }, checks), showing, reco: recoOf(l, branch), name: l.name, branch, branchSource: source, user: l.user, version: l.version, make: l.make, model: l.model, sku: l.sku || '', skuCheck: skuCheckOf(l), desktop: desktopCheck(l), segment, apps: targetsForSegment(targets, segment).map((t) => t.name), online: now - l.lastSeen < ONLINE_MS, lastSeen: l.lastSeen, current: l.current, waiting: Boolean(l.command), last: lastRun.get(l.name) || null, appStatus: appStatus.get(l.name) || {} };
         });
       let segments = [];
       try { segments = listSegments(); } catch { /* no database yet */ }
