@@ -306,7 +306,10 @@ function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, res
   const resultOf = (r) => (r.apps.length ? (r.apps.every((a) => a.status === 'ok') ? 'Pass' : 'Fail') : '');
   const want = { PASS: 'Pass', CHECK: 'Fail' }[result];
   if (want) rows.splice(0, rows.length, ...rows.filter((r) => resultOf(r) === want));
-  rows.sort((a, b) => `${a.base[0]} ${a.base[4]} ${a.base[7]}`.localeCompare(`${b.base[0]} ${b.base[4]} ${b.base[7]}`) || a.ts - b.ts);
+  // Grouped by branch (a laptop with no branch last), then by date, laptop and time.
+  const branchOrder = (r) => (r.base[4] ? `0${r.base[4]}` : '1');
+  rows.sort((a, b) => branchOrder(a).localeCompare(branchOrder(b)) || a.base[0].localeCompare(b.base[0])
+    || String(a.base[7] || '').localeCompare(String(b.base[7] || '')) || a.ts - b.ts);
   // Left out of the file (still used above for sorting): Check, Started by, Laptop, Computer name and the desktop's
   // not allowed / missing lists, Reason and Wi-Fi.
   const DROP = new Set(['Check', 'Started by', 'Laptop', 'Computer name', 'Desktop: not allowed', 'Desktop: missing', 'Reason', 'Wi-Fi']);
@@ -320,7 +323,35 @@ function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, res
     const passed = r.apps.filter((a) => a.status === 'ok').length;
     return [...withSegment(keep.map((i) => r.base[i]), segmentOf(r.base[header.indexOf('Laptop SKU')])), r.apps.length ? `${passed} of ${r.apps.length}` : '', resultOf(r), ...appNames.map((name) => cell(r.apps.find((a) => a.target === name)))];
   });
-  return [[...withSegment(keep.map((i) => header[i]), 'Segment'), ...header.slice(-2), ...appNames], ...out];
+  const table = [[...withSegment(keep.map((i) => header[i]), 'Segment'), ...header.slice(-2), ...appNames], ...out];
+  // All branches: a summary under the rows (two blank rows apart, so Excel's filter stops before it), one row per
+  // branch and a Total: laptops, checks by status, and Pass / Fail for the banner, desktop, Reco table and app tests.
+  if (branch || !rows.length) return table;
+  const width = table[0].length;
+  const pad = (cells) => [...cells, ...Array(Math.max(0, width - cells.length)).fill('')];
+  const tally = () => ({ laptops: new Set(), checks: 0, done: 0, stopped: 0, missed: 0, bannerPass: 0, bannerFail: 0, deskPass: 0, deskFail: 0, recoPass: 0, recoFail: 0, appsPass: 0, appsFail: 0 });
+  const add = (t, r) => {
+    const [, , , , , , , laptop, status, , banner, , desktop, reco] = r.base;
+    t.laptops.add(laptop); t.checks += 1;
+    if (status === 'Not checked') t.missed += 1; else if (/^(Stopped|Cancelled)/.test(status)) t.stopped += 1; else t.done += 1;
+    if (banner === 'Pass') t.bannerPass += 1; else if (banner === 'Fail') t.bannerFail += 1;
+    if (/^Pass/.test(desktop)) t.deskPass += 1; else if (/^Fail/.test(desktop)) t.deskFail += 1;
+    if (/^Pass/.test(reco)) t.recoPass += 1; else if (/^Fail/.test(reco)) t.recoFail += 1;
+    const res = resultOf(r);
+    if (res === 'Pass') t.appsPass += 1; else if (res === 'Fail') t.appsFail += 1;
+  };
+  const byBranch = new Map(), total = tally();
+  for (const r of rows) {
+    const br = r.base[4] || 'Branch unknown';
+    if (!byBranch.has(br)) byBranch.set(br, tally());
+    add(byBranch.get(br), r); add(total, r);
+  }
+  const rate = (pass, fail) => (pass + fail ? `${Math.round(pass * 100 / (pass + fail))}%` : '');
+  const line = (name, t) => [name, t.laptops.size, t.checks, t.done, t.stopped, t.missed, rate(t.done, t.stopped + t.missed),
+    t.bannerPass, t.bannerFail, t.deskPass, t.deskFail, t.recoPass, t.recoFail, t.appsPass, t.appsFail, rate(t.appsPass, t.appsFail)];
+  return [...table, pad([]), pad([]), pad([`Summary, all branches${from || to ? ` (${from || '…'} to ${to || '…'})` : ''}`]),
+    pad(['Branch', 'Laptops', 'Checks', 'Done', 'Stopped', 'Not checked', 'Checked', 'Banner Pass', 'Banner Fail', 'Desktop Pass', 'Desktop Fail', 'Reco table Pass', 'Reco table Fail', 'App tests Pass', 'App tests Fail', 'App tests passed']),
+    ...[...byBranch].map(([name, t]) => pad(line(name, t))), pad(line('Total', total))];
 }
 
 module.exports = { CHECKS, defaultChecks, JOBS, JOB_ID, kindOf, jobIds, checkView, mergeParts, windowFor, segmentsOf, matchesRules, cleanSchedules, scheduleFor, todayFor, csvRows, localDate, inScope };
