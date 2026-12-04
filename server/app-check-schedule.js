@@ -299,6 +299,10 @@ function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, res
       }
     }
   }
+  // Only laptops with a schedule (what scheduleFor sends it: a schedule that is on, with days, covers it and its
+  // branch is not skipped there). Every other laptop's rows (its manual tests and Run now checks too) are left out.
+  const scheduled = new Set(laptops.filter((l) => scheduleFor(schedules, l, segments).jobs.length).map((l) => l.name));
+  rows.splice(0, rows.length, ...rows.filter((r) => scheduled.has(r.base[7])));
   // A column per app, in the order they were first tested: Pass or Fail. Empty: that app was not tested in that check.
   const appNames = [...new Set(rows.flatMap((r) => r.apps.map((a) => a.target)).filter(Boolean))];
   const cell = (a) => (a ? (a.status === 'ok' ? 'Pass' : 'Fail') : '');
@@ -316,14 +320,18 @@ function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, res
   const keep = header.slice(0, -2).map((h, i) => (DROP.has(h) ? -1 : i)).filter((i) => i >= 0); // the last two are added below
   // Segment (from the laptop's SKU in the database) right after Laptop SKU.
   const skuAt = keep.indexOf(header.indexOf('Laptop SKU')) + 1;
-  const withSegment = (cells, segment) => [...cells.slice(0, skuAt), segment, ...cells.slice(skuAt)];
+  // Target market after it: where the laptop's SKU is on its branch's Reco Table (AAA Gamers, Entry-level, ...; several
+  // joined by ", "), empty when it is not on it.
+  const withSegment = (cells, segment, market) => [...cells.slice(0, skuAt), segment, market, ...cells.slice(skuAt)];
+  const byName = new Map(laptops.map((l) => [l.name, l]));
+  const marketOf = (name) => { const l = byName.get(name); let reco = []; try { reco = (l && l.reco) || []; } catch {} return [...new Set(reco.map((x) => x.market).filter(Boolean))].join(', '); };
   const segmentCache = new Map();
   const segmentOf = (sku) => { if (!sku) return ''; if (!segmentCache.has(sku)) { let v = ''; try { v = segmentFor(sku) || ''; } catch {} segmentCache.set(sku, v); } return segmentCache.get(sku); };
   const out = rows.map((r) => {
     const passed = r.apps.filter((a) => a.status === 'ok').length;
-    return [...withSegment(keep.map((i) => r.base[i]), segmentOf(r.base[header.indexOf('Laptop SKU')])), r.apps.length ? `${passed} of ${r.apps.length}` : '', resultOf(r), ...appNames.map((name) => cell(r.apps.find((a) => a.target === name)))];
+    return [...withSegment(keep.map((i) => r.base[i]), segmentOf(r.base[header.indexOf('Laptop SKU')]), marketOf(r.base[7])), r.apps.length ? `${passed} of ${r.apps.length}` : '', resultOf(r), ...appNames.map((name) => cell(r.apps.find((a) => a.target === name)))];
   });
-  const table = [[...withSegment(keep.map((i) => header[i]), 'Segment'), ...header.slice(-2), ...appNames], ...out];
+  const table = [[...withSegment(keep.map((i) => header[i]), 'Segment', 'Target market'), ...header.slice(-2), ...appNames], ...out];
   // All branches: a summary under the rows (two blank rows apart, so Excel's filter stops before it), one row per
   // branch and a Total: laptops, checks by status, and Pass / Fail for the banner, desktop, Reco table and app tests.
   if (branch || !rows.length) return table;
