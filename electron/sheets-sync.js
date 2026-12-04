@@ -26,7 +26,7 @@ const { RECO_DB_SHEET, RECO_DB_RANGE, recoDbCollection } = require('./reco-db');
 const { readPriceMatrix } = require('./price-matrix');
 const { PROMO_IMAGES_SHEET, readPromoIcons } = require('./promo-icons');
 const { BRANCH_QR_SHEET, BRANCH_QR_RANGE, branchQrCollection } = require('./branch-qr');
-const { readAgeingMonitoring } = require('./ageing-monitoring');
+const { readAgeingMonitoring, readLastUnit, lastUnitCollection } = require('./ageing-monitoring');
 const { readOtherPrices } = require('./other-prices');
 const { readPricingExtras } = require('./pricing-extras');
 const { NON_LAPTOP_KSP_SHEET, readNonLaptopKsp } = require('./non-laptop-ksp');
@@ -280,6 +280,13 @@ async function fetchSpreadsheetData({ credentialsPath, spreadsheetId = DEFAULT_S
     result.ageing_monitoring = await readAgeingMonitoring(sheets, { mainSpreadsheetId: spreadsheetId, mainTitles: titles });
   } catch (error) {
     onProgress({ phase: 'warning', message: `AGEING BANNER MONITORING: ${error.message}; the last synced clearance banners are kept.` });
+  }
+  // Last unit sale (red) banners: LAST UNIT, in the main spreadsheet or PROMO MONITORING. Without the tab there are
+  // none; when it cannot be read, the last synced ones stay.
+  try {
+    result.last_unit = (await readLastUnit(sheets, { mainSpreadsheetId: spreadsheetId, mainTitles: titles })) || lastUnitCollection([['ITEM DESCRIPTION']]);
+  } catch (error) {
+    onProgress({ phase: 'warning', message: `LAST UNIT: ${error.message}; the last synced last unit banners are kept.` });
   }
 
   // Who each application is for (see app-usability.js): DV columns I–K, else the USABILITY tab; skipped when

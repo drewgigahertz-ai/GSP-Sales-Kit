@@ -318,11 +318,249 @@
   // urls: { logo, freebies: [url] } (pictures as the page can show them). Draws on canvas (3840×2160).
   // options.readableOnly: pictures the canvas may not read are left out (so the drawing can be saved as a file).
   // Bottom right, below the freebies (like the generated banner's).
-  function finePrint(g) {
+  function finePrint(g, color = '#475569') {
     g.font = `italic 400 18px Arial, 'Segoe UI', sans-serif`;
-    g.fillStyle = '#475569';
+    g.fillStyle = color;
     g.textAlign = 'right';
     g.fillText('Prices are subject to change without prior notice.', W - 34, H - 16);
+  }
+
+  // The logo at (x, y), w wide; white: drawn all white (on blue).
+  function logoAt(g, image, x, y, w, white) {
+    if (image && image.naturalWidth) {
+      const h = w * image.naturalHeight / image.naturalWidth;
+      g.save();
+      if (white) g.filter = 'brightness(0) invert(1)';
+      g.drawImage(image, x, y, w, h);
+      g.restore();
+    } else {
+      g.textAlign = 'left';
+      g.font = font(800, Math.round(w / 6));
+      g.fillStyle = white ? '#fff' : BLUE;
+      g.fillText('GIGAHERTZ', x, y + w / 6);
+    }
+  }
+
+
+  // ---------- Layout 4: last unit sale (red): laptops in LAST UNIT and AGEING promos (options.layout 'lastunit') ----------
+  // Left: model, part number, the specs in slanted boxes (2 x 3, a gold tab with the spec's name), the discounted price (NOW ONLY, in the gold box) and the struck-out
+  // BEFORE price with LESS (the discount) under it. Middle:
+  // "Bundled with" the freebies (their names, then the pictures on a white brush stroke). Right: the white logo and the
+  // LAST UNIT SALE / UP TO 30% OFF / UNTIL SUPPLIES LAST! ribbon.
+  const LU_GOLD = '#FFE400';
+  const LU_RED = '#e3141b';
+  function luBackground(g) {
+    const glow = g.createRadialGradient(W * 0.42, H * 0.45, 80, W * 0.5, H * 0.5, W * 0.72);
+    // deep red, a little lighter behind the middle, so the white and yellow stand out
+    glow.addColorStop(0, '#d9161b'); glow.addColorStop(0.55, '#b30f13'); glow.addColorStop(1, '#7a0609');
+    g.fillStyle = glow; g.fillRect(0, 0, W, H);
+    // soft dots in staggered rows
+    g.save();
+    g.fillStyle = 'rgba(255,255,255,.035)';
+    for (let row = 0, y = 22; y < H + 30; row += 1, y += 52) {
+      for (let x = (row % 2) * 34 - 10; x < W + 40; x += 68) { g.beginPath(); g.ellipse(x, y, 24, 17, 0, 0, Math.PI * 2); g.fill(); }
+    }
+    g.restore();
+  }
+  // Text leaning right (italic made by skewing, so every font leans the same).
+  function leaning(g, text, x, y, weight, size, color, align = 'center', maxW = 0) {
+    if (maxW) size = fitSize(g, text, weight, size, maxW);
+    g.save();
+    g.translate(x, y); g.transform(1, 0, -0.2, 1, 0, 0);
+    g.font = font(weight, size); g.textAlign = align; g.fillStyle = color;
+    g.fillText(text, 0, 0);
+    g.restore();
+    return size;
+  }
+  const poly = (g, points, fill, stroke, lineWidth) => {
+    g.beginPath(); points.forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo'](x, y)); g.closePath();
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    if (stroke) { g.lineWidth = lineWidth; g.strokeStyle = stroke; g.lineJoin = 'round'; g.stroke(); }
+  };
+  function sparkle(g, x, y, r, color) {
+    g.beginPath();
+    for (let i = 0; i < 8; i += 1) {
+      const a = Math.PI / 4 * i - Math.PI / 2, d = i % 2 ? r * 0.28 : r;
+      g[i ? 'lineTo' : 'moveTo'](x + Math.cos(a) * d, y + Math.sin(a) * d);
+    }
+    g.closePath(); g.fillStyle = color; g.fill();
+  }
+  // A white paint splash behind the freebies' pictures: a ragged oval with streaks out to the sides and a few
+  // specks (fixed, so it looks the same every time).
+  function brush(g, cx, cy, w, h) {
+    const wave = (i, k) => Math.sin(i * k * 12.9898) * 0.5 + 0.5;
+    g.save();
+    g.translate(cx, cy); g.rotate(-4 * Math.PI / 180);
+    g.fillStyle = '#fff';
+    g.beginPath();
+    const n = 72;
+    for (let i = 0; i <= n; i += 1) {
+      const t = Math.PI * 2 * i / n;
+      const r = 0.86 + 0.1 * wave(i, 1.7) + (i % 6 === 0 ? 0.12 * wave(i, 3.1) : 0) - (i % 7 === 3 ? 0.1 : 0);
+      const x = Math.cos(t) * w / 2 * r * (1 + 0.06 * Math.sin(t * 3)), y = Math.sin(t) * h / 2 * r;
+      g[i ? 'lineTo' : 'moveTo'](x, y);
+    }
+    g.closePath(); g.fill();
+    // dry-brush streaks out of the left and right ends
+    for (let i = 0; i < 9; i += 1) {
+      const y = -h * 0.36 + i * h * 0.09, side = i % 2 ? 1 : -1;
+      const len = w * (0.08 + 0.12 * wave(i, 2.3)), thick = 3 + 6 * wave(i, 5.9);
+      const x0 = side * w * (0.4 + 0.04 * wave(i, 7.1));
+      g.beginPath(); g.moveTo(x0, y - thick / 2); g.lineTo(x0 + side * len, y); g.lineTo(x0, y + thick / 2); g.closePath(); g.fill();
+    }
+    // specks
+    for (let i = 0; i < 16; i += 1) {
+      const t = Math.PI * 2 * wave(i, 4.3), d = 0.58 + 0.2 * wave(i, 8.8);
+      g.beginPath(); g.arc(Math.cos(t) * w * d, Math.sin(t) * h * d, 1.5 + 3 * wave(i, 6.6), 0, Math.PI * 2); g.fill();
+    }
+    g.restore();
+  }
+  // The specs in two columns of slanted see-through boxes, each with its name on a gold tab (like the blue banner's).
+  // A value too long for its box loses the part in brackets ("16" WQXGA (2560 x 1600) 240Hz" → "16" WQXGA 240Hz").
+  const LU_SPECS = ['PROCESSOR', 'STORAGE', 'GRAPHICS', 'RESOLUTION', 'MEMORY', 'OS'];
+  function luSpecBoxes(g, c, x) {
+    const specs = c.specs || {};
+    const bw = 228, bh = 70, gapX = 16, top = 408, step = 88;
+    LU_SPECS.forEach((label, i) => {
+      const bx = x + 8 + (i % 2) * (bw + gapX), by = top + Math.floor(i / 2) * step;
+      let value = String(specs[label] || '—');
+      if (label === 'OS') value = value.toUpperCase();
+      g.font = font(800, 17);
+      if (g.measureText(value).width > bw - 34) value = value.replace(/\s*\([^)]*\)/, '');
+      slanted(g, bx, by, bw, bh);
+      g.fillStyle = 'rgba(90,0,0,.25)'; g.fill(); g.lineWidth = 3; g.strokeStyle = '#fff'; g.stroke();
+      slanted(g, bx + 44, by - 13, 140, 28);
+      g.fillStyle = LU_GOLD; g.fill();
+      g.save(); g.shadowColor = 'rgba(110,0,0,.75)'; g.shadowBlur = 3; g.shadowOffsetY = 1;
+      centred(g, label, bx + 114, by + 8, 800, 17, '#fff');
+      g.restore();
+      centred(g, value, bx + bw / 2, by + 52, 800, 26, '#fff', bw - 34);
+    });
+    g.textAlign = 'left';
+  }
+  function luLeft(g, c) {
+    const x = 134;
+    const model = c.model || '';
+    const ts = fitSize(g, model, 800, 100, 760, -1.5);
+    g.font = font(800, ts); g.letterSpacing = `${-1.5 * ts / 100}px`; g.fillStyle = '#fff'; g.textAlign = 'left';
+    g.fillText(model, x, 290);
+    g.letterSpacing = '0px';
+    g.font = font(500, fitSize(g, c.partNumber || '', 500, 60, 640)); g.fillText(c.partNumber || '', x, 352);
+    luSpecBoxes(g, c, x);
+    const save = c.save || (c.cash > 0 && c.before > c.cash ? c.before - c.cash : 0);
+    if (c.cash > 0) {
+      const top = 684, boxW = 462, boxH = 150;
+      // gold gradient border and price (light gold at the top, deeper gold at the bottom)
+      const frame = g.createLinearGradient(x, top, x + boxW, top + boxH);
+      frame.addColorStop(0, '#fff4a3'); frame.addColorStop(0.35, LU_GOLD); frame.addColorStop(0.7, '#e9a900'); frame.addColorStop(1, '#ffe57a');
+      g.lineWidth = 5; g.strokeStyle = frame; g.strokeRect(x, top, boxW, boxH);
+      g.font = font(600, 30); g.fillStyle = '#fff'; g.fillText('NOW ONLY', x + 22, top + 42);
+      const number = money(c.cash);
+      const ns = fitSize(g, number, 800, 112, boxW - 150, -1);
+      const gold = g.createLinearGradient(0, top + 50, 0, top + 140);
+      gold.addColorStop(0, '#fff8b8'); gold.addColorStop(0.45, LU_GOLD); gold.addColorStop(1, '#eba800');
+      g.fillStyle = gold;
+      g.font = font(800, 44); g.fillText('PHP', x + 22, top + 100);
+      const pw = g.measureText('PHP').width;
+      g.font = font(800, ns); g.letterSpacing = `${-ns / 100}px`; g.fillText(number, x + 22 + pw + 8, top + 134);
+      g.letterSpacing = '0px';
+    }
+    if (c.before > 0) {
+      const y = 896;
+      g.font = font(800, 42); g.fillStyle = '#fff'; g.fillText('BEFORE:', x - 6, y);
+      let bx = x - 6 + g.measureText('BEFORE: ').width;
+      g.font = font(800, 22); g.fillText('PHP', bx, y - 18);
+      bx += g.measureText('PHP').width + 2;
+      const old = money(c.before);
+      g.font = font(800, 42); g.fillText(old, bx, y);
+      const ow = g.measureText(old).width;
+      g.fillRect(bx - 4, y - 16, ow + 8, 4);
+      if (save > 0) {
+        g.font = font(800, 34); g.fillStyle = LU_GOLD; g.fillText(`LESS PHP ${money(save)}`, x - 6, y + 48);
+      }
+    }
+  }
+  function luMiddle(g, c, pictures) {
+    const list = c.freebies || [];
+    if (!list.length) return;
+    const cx = 826;
+    // "Bundled with" between two thin gold lines, then each freebie's name in white (a gold + between them);
+    // three or more freebies in smaller letters
+    g.font = font(700, 26);
+    const hw = g.measureText('Bundled with').width;
+    centred(g, 'Bundled with', cx, 436, 700, 26, '#fff');
+    g.fillStyle = LU_GOLD;
+    g.fillRect(cx - hw / 2 - 64, 427, 48, 3); g.fillRect(cx + hw / 2 + 16, 427, 48, 3);
+    const size = list.length > 2 ? 20 : 23;
+    let y = 482;
+    list.slice(0, 4).forEach((item, i) => {
+      if (i) { centred(g, '+', cx, y + 2, 800, 26, LU_GOLD); y += 32; }
+      g.font = font(800, size);
+      const lines = wrap(g, (item.label || '').toUpperCase(), 340).slice(0, 3);
+      lines.forEach((line) => { centred(g, line, cx, y, 800, size, '#fff', 350); y += size + 6; });
+    });
+    g.textAlign = 'left';
+    // the pictures on a white brush stroke
+    const shown = pictures.map((p, i) => [p, i]).filter(([p]) => p);
+    if (!shown.length) return;
+    const top = y + 18, bottom = 872, areaH = bottom - top;
+    if (areaH < 90) return;
+    const maxW = 360;
+    const each = (maxW - (shown.length - 1) * 16) / shown.length;
+    const sizes = shown.map(([p]) => { const k = Math.min(each / p.width, (areaH - 40) / p.height); return [p.width * k, p.height * k]; });
+    const totalW = sizes.reduce((a, [w]) => a + w, 0) + (shown.length - 1) * 16;
+    const maxH = Math.max(...sizes.map(([, h]) => h));
+    const mid = top + areaH / 2;
+    brush(g, cx - 6, mid, Math.max(totalW * 1.02, 280), Math.min(Math.max(maxH * 0.78, 100), 150));
+    let x = cx - totalW / 2;
+    shown.forEach(([p], i) => {
+      const [w, h] = sizes[i];
+      g.save(); g.globalCompositeOperation = 'multiply'; g.drawImage(p, x, mid - h / 2, w, h); g.restore();
+      x += w + 16;
+    });
+  }
+  function luRight(g, logoImage) {
+    const cx = 1460;
+    logoAt(g, logoImage, cx - 190, 228, 380, true);
+    g.fillStyle = '#9e0c0c';
+    g.fillRect(1262, 318, 256, 4);
+    g.fillRect(1310, 760, 284, 4);
+    // decorations behind the ribbon
+    poly(g, [[1640, 360], [1806, 308], [1720, 446]], '#c8101a');
+    poly(g, [[1700, 330], [1806, 308], [1760, 392]], '#ff3b30');
+    poly(g, [[1684, 420], [1752, 392], [1742, 432]], LU_GOLD);
+    poly(g, [[1680, 352], [1708, 404], [1666, 392]], LU_GOLD);
+    poly(g, [[1020, 694], [1132, 640], [1104, 718]], '#c8101a');
+    poly(g, [[1062, 676], [1132, 640], [1118, 696]], '#ff3b30');
+    poly(g, [[1072, 642], [1124, 620], [1112, 652]], LU_GOLD);
+    poly(g, [[1086, 720], [1128, 690], [1124, 744]], LU_GOLD);
+    sparkle(g, 1176, 410, 18, LU_GOLD);
+    sparkle(g, 1700, 735, 18, '#1b1b1b');
+    g.fillStyle = '#ff6b5b'; g.fillRect(1196, 318, 3, 26); g.fillRect(1184, 330, 27, 3);
+    g.fillStyle = '#1b1b1b'; g.fillRect(1168, 655, 3, 24); g.fillRect(1158, 666, 24, 3);
+    // LAST
+    // a white border round LAST and the UNIT SALE band, like UP TO 30% OFF
+    poly(g, [[1218, 342], [1618, 342], [1660, 452], [1196, 452]], LU_RED, '#fff', 6);
+    poly(g, [[1560, 342], [1618, 342], [1660, 452], [1640, 452]], '#b90d14');
+    leaning(g, 'LAST', 1250, 438, 900, 104, '#fff', 'left');
+    // UNIT SALE on a yellow band
+    const band = g.createLinearGradient(1130, 0, 1820, 0);
+    band.addColorStop(0, LU_GOLD); band.addColorStop(0.7, '#ffd400'); band.addColorStop(1, '#ffb000');
+    poly(g, [[1150, 446], [1818, 446], [1740, 632], [1118, 632]], band, '#fff', 6);
+    poly(g, [[1663, 449], [1813, 449], [1788, 508]], '#ffa800');
+    // centred in the band (it slants, so a little left of the middle), narrow enough that the E stays inside
+    leaning(g, 'UNIT SALE', 1450, 598, 900, 132, '#111', 'center', 560);
+    // UP TO 30% OFF
+    poly(g, [[1186, 640], [1660, 640], [1636, 748], [1164, 748]], LU_RED, '#fff', 5);
+    leaning(g, 'UP TO 30% OFF', 1412, 720, 900, 72, '#fff', 'center', 440);
+    leaning(g, 'UNTIL SUPPLIES LAST!', 1452, 830, 800, 46, '#fff', 'center', 470);
+  }
+  function drawLastUnit(g, c, logoImage, pictures) {
+    luBackground(g);
+    luLeft(g, c);
+    luMiddle(g, c, pictures);
+    luRight(g, logoImage);
+    finePrint(g, 'rgba(255,255,255,.85)');
   }
 
   async function draw(canvas, clearance, urls = {}, options = {}) {
@@ -336,12 +574,17 @@
     const g = canvas.getContext('2d');
     g.setTransform(SCALE, 0, 0, SCALE, 0, 0);
     g.textBaseline = 'alphabetic';
+    const pictures = (clearance.freebies || []).map((f, i) => (freebieImages[i] ? trimmed(freebieImages[i]) : null));
+    if (options.layout === 'lastunit') {
+      drawLastUnit(g, clearance, logoImage, pictures);
+      return canvas;
+    }
     background(g);
     logo(g, logoImage);
     titleAndSpecs(g, clearance);
     price(g, clearance);
     burst(g);
-    freebies(g, clearance, (clearance.freebies || []).map((f, i) => (freebieImages[i] ? trimmed(freebieImages[i]) : null)));
+    freebies(g, clearance, pictures);
     finePrint(g);
     return canvas;
   }

@@ -260,6 +260,9 @@ function segmentKey(value) {
 
 // rows: { laptops, specs, photos, prices, ageing, reco } from the banner tables (reco: RECO TABLE rows). imageUrl turns a Drive link into an
 // image address. now: the day whose promos apply.
+// "ACER - AGEING PROMO", "AGING PROMO".
+const AGEING_PROMO = /\bag(e)?ing\b/i;
+
 function buildBannerData(rows, imageUrl = (value) => value, now = new Date()) {
   const photos = new Map();
   for (const photo of rows.photos || []) {
@@ -280,6 +283,29 @@ function buildBannerData(rows, imageUrl = (value) => value, now = new Date()) {
   const ageingByItem = new Map((rows.ageing || []).map((row) => [matchKey(row.item_code), row.banner]));
   // Clearance banner details per item code (AGEING BANNER MONITORING, see ageing-monitoring.js), drawn by the Banner page.
   const clearanceByKey = new Map([...clearanceByItem(rows.ageingMonitoring || [], imageUrl)].map(([key, value]) => [matchKey(key), value]));
+  // LAST UNIT rows per item code (same fields as the clearance details, stock from its INV column).
+  const lastUnitByKey = new Map([...clearanceByItem(rows.lastUnit || [], imageUrl)].map(([key, value]) => [matchKey(key), value]));
+  // The red Last unit sale banner's details for a laptop in LAST UNIT with INV above 0, or with an AGEING promo
+  // (lastUnit: its LAST UNIT row). Every laptop in LAST UNIT gets it except one with INV 0 (a blank INV counts as in). Each figure comes from
+  // LAST UNIT when it has it, else AGEING BANNER MONITORING, else the laptop's regular price (BEFORE: its SRP).
+  const inLastUnit = (lastUnit) => Boolean(lastUnit && (!lastUnit.hasStock || lastUnit.stock > 0));
+  const redBannerFor = (key, lastUnit, regular, ageingPromo) => {
+    if (lastUnit ? !inLastUnit(lastUnit) : !ageingPromo) return null;
+    const pick = (field) => (lastUnit && lastUnit[field]) || (clearanceByKey.get(key) || {})[field] || 0;
+    const cash = pick('cash') || number(regular && regular.cash) || 0;
+    let before = pick('before');
+    const srp = number(regular && regular.srp) || 0;
+    if (!before && srp > cash) before = srp;
+    let freebies = lastUnit && lastUnit.freebies.length ? lastUnit.freebies : (clearanceByKey.get(key) || {}).freebies || [];
+    // Neither sheet lists a freebie but the laptop's regular promo (NEW PRICING) is a Mix & Match: that promo is
+    // its bundle, shown with the Mix & Match picture.
+    if (!freebies.length && regular && MIX_MATCH.test(`${text(regular.promo_title)} ${text(regular.promo)}`)) {
+      const label = text(regular.promo_title) || text(regular.promo);
+      const row = promoPicture(regular.promo) || promoPicture(regular.promo_title) || mixMatchRow;
+      freebies = [{ label, picture: row ? imageUrl(text(row.link)) : '' }];
+    }
+    return { cash, before, save: pick('save') || (cash > 0 && before > cash ? before - cash : 0), worth: pick('worth'), stock: lastUnit ? lastUnit.stock : 0, freebies };
+  };
   // RECO TABLE: a laptop listed under several target markets takes the one it appears in most often
   // (the first listed on a tie).
   // A laptop can be in different segments at different branches: segmentByBranch keeps each branch's
@@ -346,6 +372,20 @@ function buildBannerData(rows, imageUrl = (value) => value, now = new Date()) {
     const row = photo('promo', name);
     return promoIcons.get(promoKey(name)) || (row && isPictureLink(row.link) ? row : null);
   };
+  // A freebie that is a Mix & Match bundle (not one item) has no PERIPHEALS picture: the clearance and Last unit
+  // banners show the MIX & MATCH promo picture instead (PROMO IMAGES, the shortest promo with MIX & MATCH in it, so
+  // "MIX & MATCH PROMO" before "MIX & MATCH PROMO + …"; else DB PHOTOS' MIX & MATCH PROMO).
+  const MIX_MATCH = /\bMIX\s*(&|AND|N|'N')\s*MATCH\b/i;
+  const mixMatchRow = [...promoIcons.entries()].filter(([iconKey]) => /MIX(AND|N)?MATCH/.test(iconKey))
+    .sort((a, b) => a[0].length - b[0].length).map(([, row]) => row)[0]
+    || [photo('promo', 'MIX & MATCH PROMO'), photo('promo', 'MIX & MATCH')].find((row) => row && isPictureLink(row.link));
+  if (mixMatchRow) {
+    for (const details of [...clearanceByKey.values(), ...lastUnitByKey.values()]) {
+      for (const freebie of details.freebies) {
+        if (!freebie.picture && MIX_MATCH.test(freebie.label)) freebie.picture = imageUrl(text(mixMatchRow.link));
+      }
+    }
+  }
   const freebiesOf = (price) => {
     try {
       const list = JSON.parse(price.freebies || '[]');
@@ -379,7 +419,7 @@ function buildBannerData(rows, imageUrl = (value) => value, now = new Date()) {
     }
     const pictures = promoPictures(price);
     const [match] = pictures;
-    const ageingPromo = /\bag(e)?ing\b/i.test(text(price.promo));
+    const ageingPromo = AGEING_PROMO.test(text(price.promo));
     return {
       cash: number(price.cash),
       srp: number(price.srp),
@@ -433,6 +473,9 @@ function buildBannerData(rows, imageUrl = (value) => value, now = new Date()) {
       byBranch[branch] = priceView(candidate.price);
       branchesWithPrices.add(branch);
     }
+    const regular = (regularPrices.get(key) || {}).price;
+    const lastUnit = lastUnitByKey.get(key) || null;
+    const anyAgeingPromo = [regular, ...Object.values(byBranch)].some((price) => price && (price.ageingPromo || AGEING_PROMO.test(text(price.promo))));
     items.push({
       itemCode: laptop.item_code,
       brand: laptop.brand,
@@ -448,6 +491,9 @@ function buildBannerData(rows, imageUrl = (value) => value, now = new Date()) {
       promoRows: (pricesByItem.get(key) || []).map(promoRow),
       ageingBanner: ageingByItem.has(key) ? imageUrl(text(ageingByItem.get(key))) : '',
       clearance: clearanceByKey.get(key) || null,
+      // Red Last unit sale banner: shown for a laptop in LAST UNIT (any INV but 0), and for an AGEING promo.
+      lastUnit: inLastUnit(lastUnit),
+      redBanner: redBannerFor(key, lastUnit, regular, anyAgeingPromo),
       features: [1, 2, 3, 4]
         .map((n) => ({ name: text(laptop[`uksp${n}`]), picture: picture(laptop[`uksp${n}_pic`], 'spec', laptop[`uksp${n}`]) }))
         .filter((feature) => feature.name)
@@ -472,6 +518,33 @@ function buildBannerData(rows, imageUrl = (value) => value, now = new Date()) {
       promo: null,
       ageingBanner: imageUrl(text(row.banner)),
       clearance: clearanceByKey.get(key) || null,
+      ageingOnly: true,
+      features: []
+    });
+  }
+  // Laptops in LAST UNIT (INV not 0) but not in LAPTOP RAW: listed with the red Last unit sale banner only.
+  for (const row of rows.lastUnit || []) {
+    const key = matchKey(row.item_code);
+    const lastUnit = lastUnitByKey.get(key);
+    if (!key || seen.has(key) || !inLastUnit(lastUnit)) continue;
+    seen.add(key);
+    const regular = (regularPrices.get(key) || {}).price;
+    items.push({
+      itemCode: text(row.item_code),
+      brand: '',
+      brandModel: text(row.item_code),
+      partNumber: '',
+      brandPicture: '',
+      specs: {},
+      cash: null,
+      twelveMonths: null,
+      hasPrice: false,
+      priceDetails: [],
+      promo: null,
+      ageingBanner: '',
+      clearance: clearanceByKey.get(key) || null,
+      lastUnit: true,
+      redBanner: redBannerFor(key, lastUnit, regular, false),
       ageingOnly: true,
       features: []
     });

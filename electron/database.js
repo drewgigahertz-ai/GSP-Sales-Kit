@@ -22,6 +22,7 @@ const SHEET_TABLES = new Set([
   'features_banner',
   'ageing_banner',
   'ageing_monitoring',
+  'last_unit',
   'other_prices',
   'pricing_extras',
   'non_laptop_ksp',
@@ -322,7 +323,7 @@ function attachClearanceLaptops(bannerData, laptopDatabase = []) {
   const byItem = new Map(laptopDatabase.map((laptop) => [key(laptop.item), laptop]));
   const byPart = new Map(laptopDatabase.filter((laptop) => laptop.partNumber).map((laptop) => [key(laptop.partNumber), laptop]));
   for (const item of bannerData.items || []) {
-    if (!item.clearance) continue;
+    if (!item.clearance && !item.redBanner) continue;
     const part = (key(item.itemCode).match(/^LAP-\S+\s+(\S+)/) || [])[1] || '';
     const laptop = byItem.get(key(item.itemCode)) || byPart.get(part);
     if (!laptop) continue;
@@ -334,9 +335,12 @@ function attachClearanceLaptops(bannerData, laptopDatabase = []) {
       model = model.replace(partNumber, '').replace(/(\s+-)+\s*$/, '').replace(/\s+/g, ' ').trim();
       if (!model || model === brand) model = `${brand} ${partNumber.split('-')[0]}`.trim();
     }
-    item.clearance.model = model;
-    item.clearance.partNumber = laptop.partNumber || '';
-    item.clearance.specs = { PROCESSOR: specs.Processor || '', STORAGE: specs.Storage || '', GRAPHICS: specs.Graphics || '', RESOLUTION: specs.Resolution || '', MEMORY: specs.Memory || '', OS: specs.OS || '' };
+    // The red Last unit sale banner (item.redBanner) shows them too.
+    for (const banner of [item.clearance, item.redBanner].filter(Boolean)) {
+      banner.model = model;
+      banner.partNumber = laptop.partNumber || '';
+      banner.specs = { PROCESSOR: specs.Processor || '', STORAGE: specs.Storage || '', GRAPHICS: specs.Graphics || '', RESOLUTION: specs.Resolution || '', MEMORY: specs.Memory || '', OS: specs.OS || '' };
+    }
   }
 }
 
@@ -529,6 +533,7 @@ function getInitialData() {
     prices: getRows('banner_prices'),
     ageing: getRows('ageing_banner'),
     ageingMonitoring: getRows('ageing_monitoring'),
+    lastUnit: getRows('last_unit'),
     promoIcons: getRows('promo_icons'),
     reco: recoTableData,
     // Laptops on the Flyers page that are not in LAPTOP RAW still get their NEW PRICING prices (extraPrices).

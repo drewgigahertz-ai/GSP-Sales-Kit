@@ -1,6 +1,8 @@
 // Scheduled checks for App Tests (server/app-check.js): the "Daily check" (banner on screen and desktop, and the
 // apps too when "Include app tests" is ticked) and "App tests" on their own schedule. Each schedule says on which
-// days, between which times, and on which laptops (all, some branches, or some laptops). The laptops keep their
+// days, between which times, and on which laptops: rules (branches, segments, Reco Table; server 1.0.81) with laptops
+// added or skipped by hand, or laptops picked one by one. The times are the same for all, or per branch (each branch
+// its own time, or skipped), and the segments of a branch can start some minutes apart. The laptops keep their
 // schedule and run it themselves (electron/app-check.js): they turn Wi-Fi on for the check and off again after it
 // when it was off before, and only test apps while nobody uses the laptop.
 // Every check a laptop reports is one line of checks.jsonl; the CSV export is made from it (and from the manual
@@ -20,12 +22,20 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const text = (value, max = 60) => String(value ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, max);
 const time = (value, fallback) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(value)) ? String(value) : fallback);
 const minutesOf = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const SEGMENT_GAPS = [0, 5, 10, 15, 20, 30, 45, 60];
+// The checks a schedule can run (server 1.0.83: chosen per schedule). Sales Tools runs banner and desktop (and sends
+// its screen and desktop), then the apps; the Reco table is worked out on the server from the screens of the branch.
+const CHECKS = ['banner', 'desktop', 'reco', 'apps'];
+// Before 1.0.83: a Daily check was banner, desktop and Reco table (and the apps with "Include app tests"); App tests
+// only the apps.
+const defaultChecks = (job, includeApps) => (job === 'daily' ? ['banner', 'desktop', 'reco', ...(includeApps ? ['apps'] : [])] : ['apps']);
 // "2026-11-25" in this computer's time zone.
 const localDate = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 const DEFAULTS = {
-  daily: { enabled: false, days: [0, 1, 2, 3, 4, 5, 6], start: '12:00', end: '15:00', includeApps: false, scope: { mode: 'laptops', branches: [], laptops: [] } },
-  apps: { enabled: false, days: [6], start: '13:00', end: '16:00', scope: { mode: 'laptops', branches: [], laptops: [] } }
+  daily: { enabled: false, days: [0, 1, 2, 3, 4, 5, 6], start: '12:00', end: '15:00', includeApps: false, scope: { mode: 'rules', branches: [], laptops: [] } },
+  apps: { enabled: false, days: [6], start: '13:00', end: '16:00', scope: { mode: 'rules', branches: [], laptops: [] } }
 };
 
 // A schedule as saved: days 0 (Sunday) to 6, start before end, and who it is for.
@@ -39,6 +49,20 @@ function cleanSchedule(id, value, before = {}) {
   const scope = base.scope && typeof base.scope === 'object' ? base.scope : {};
   const list = (items, max) => [...new Set((Array.isArray(items) ? items : []).map((x) => text(x, 80)).filter(Boolean))].slice(0, max);
   const enabled = Boolean(base.enabled);
+  // Per branch: { BRANCH: { start, end } } or { BRANCH: { skip: true } }; a branch not listed uses start and end.
+  const branchTimes = {};
+  const given = base.branchTimes && typeof base.branchTimes === 'object' ? base.branchTimes : {};
+  for (const [b, t] of Object.entries(given).slice(0, 300)) {
+    const key = text(b, 40).toUpperCase();
+    if (!key || !t || typeof t !== 'object') continue;
+    if (t.skip) { branchTimes[key] = { skip: true }; continue; }
+    const from = time(t.start, ''), until = time(t.end, '');
+    if (from && until && minutesOf(until) > minutesOf(from)) branchTimes[key] = { start: from, end: until };
+  }
+  const chosen = Array.isArray(base.checks) ? CHECKS.filter((c) => base.checks.includes(c)) : [];
+  const checks = chosen.length ? chosen : defaultChecks(job, Boolean(base.includeApps));
+  // Before 1.0.81: 'all' and 'branches' (now rules: every branch, or those branches).
+  const mode = scope.mode === 'laptops' ? 'laptops' : 'rules';
   return {
     kind: job,
     // A name to tell schedules apart ("MEGA afternoon"); empty: the kind's label.
@@ -47,11 +71,24 @@ function cleanSchedule(id, value, before = {}) {
     days,
     start,
     end,
-    ...(job === 'daily' ? { includeApps: Boolean(base.includeApps) } : {}),
+    checks,
+    // Kept for pages before 1.0.83.
+    ...(job === 'daily' ? { includeApps: checks.includes('apps') } : {}),
+    timeMode: base.timeMode === 'branch' ? 'branch' : 'same',
+    branchTimes,
+    // Minutes between the segments of a branch (0: all at the same time), in the order of segmentsOf.
+    segmentGap: SEGMENT_GAPS.includes(Number(base.segmentGap)) ? Number(base.segmentGap) : 0,
     scope: {
-      mode: ['all', 'branches', 'laptops'].includes(scope.mode) ? scope.mode : 'laptops',
-      branches: list(scope.branches, 100).map((b) => b.toUpperCase()),
-      laptops: list(scope.laptops, 500)
+      mode,
+      // Rules (empty: any): branches, segments, and the Reco Table ('' any laptop, '*' on its branch's Reco Table,
+      // else a target market). add / skip: laptops added or left out by hand.
+      branches: scope.mode === 'all' ? [] : list(scope.branches, 300).map((b) => b.toUpperCase()),
+      segments: list(scope.segments, 20),
+      reco: text(scope.reco, 60),
+      // Picked laptops (mode 'laptops').
+      laptops: list(scope.laptops, 2000),
+      add: list(scope.add, 500),
+      skip: list(scope.skip, 500)
     },
     // Since when it is on: days before that are not "Not checked".
     enabledAt: enabled ? (before && before.enabled && before.enabledAt ? before.enabledAt : new Date().toISOString()) : null
@@ -69,36 +106,79 @@ function cleanSchedules(value, before = {}) {
   return out;
 }
 
-// Is this laptop (its computer name and branch) one the schedule is for?
-function inScope(schedule, name, branch) {
-  const { mode, branches, laptops } = schedule.scope;
-  if (mode === 'all') return true;
-  if (mode === 'branches') return Boolean(branch) && branches.includes(String(branch).toUpperCase());
-  return laptops.includes(name);
+const same = (a, b) => String(a || '').toUpperCase() === String(b || '').toUpperCase();
+// Does the laptop match the schedule's rules? laptop: { name, branch, segment, reco: [{ market, tier }] }.
+function matchesRules(scope, laptop) {
+  if (scope.branches.length && !scope.branches.some((b) => same(b, laptop.branch))) return false;
+  if (scope.segments.length && !scope.segments.some((s) => same(s, laptop.segment))) return false;
+  if (scope.reco) {
+    const reco = laptop.reco || [];
+    if (!reco.some((r) => scope.reco === '*' || r.market === scope.reco)) return false;
+  }
+  return true;
+}
+// Is this laptop one the schedule is for (its rules with the laptops added or skipped, or the picked laptops)?
+function inScope(schedule, laptop) {
+  const sc = schedule.scope;
+  if (sc.mode === 'laptops') return sc.laptops.includes(laptop.name);
+  if (sc.skip.includes(laptop.name)) return false;
+  return sc.add.includes(laptop.name) || matchesRules(sc, laptop);
+}
+// The segments of a schedule in staggering order: its chosen segments, else all of them (segments: every segment,
+// sorted).
+function segmentsOf(schedule, segments = []) {
+  const chosen = schedule.scope.segments || [];
+  return chosen.length ? segments.filter((s) => chosen.some((c) => same(c, s))) : segments;
+}
+// The laptop's time window for this schedule: { start, end }, or null when its branch is skipped. Per branch, its
+// branch's time (a branch not set uses the schedule's); then its segment's place times segmentGap later (kept
+// within the day).
+function windowFor(schedule, laptop, segments = []) {
+  let { start, end } = schedule;
+  if (schedule.timeMode === 'branch') {
+    const t = (schedule.branchTimes || {})[String(laptop.branch || '').toUpperCase()];
+    if (t && t.skip) return null;
+    if (t) ({ start, end } = t);
+  }
+  if (schedule.segmentGap) {
+    const place = Math.max(0, segmentsOf(schedule, segments).findIndex((s) => same(s, laptop.segment)));
+    const shift = place * schedule.segmentGap;
+    const until = Math.min(1439, minutesOf(end) + shift);
+    const from = Math.min(until - 1, minutesOf(start) + shift);
+    start = hhmm(from);
+    end = hhmm(until);
+  }
+  return { start, end };
 }
 
-// What a laptop gets on its check-in: its jobs ({ id, days, start, end, checks: ['banner', 'desktop', 'apps'] }) and
-// how long it must be idle before apps are tested.
-function scheduleFor(schedules, name, branch) {
+// What a laptop gets on its check-in: its jobs ({ id, days, start, end, checks: ['banner', 'desktop', 'apps'] }, start
+// and end its own window) and how long it must be idle before apps are tested. laptop: as inScope; segments: every
+// segment, sorted (for the segment staggering).
+function scheduleFor(schedules, laptop, segments = []) {
   const jobs = [];
   for (const id of jobIds(schedules)) {
     const s = schedules[id];
-    if (!s.enabled || !s.days.length || !inScope(s, name, branch)) continue;
-    const checks = kindOf(id) === 'daily' ? ['banner', 'desktop', ...(s.includeApps ? ['apps'] : [])] : ['apps'];
-    jobs.push({ id, days: s.days, start: s.start, end: s.end, checks });
+    if (!s.enabled || !s.days.length || !inScope(s, laptop)) continue;
+    const w = windowFor(s, laptop, segments);
+    if (!w) continue;
+    const checks = s.checks || defaultChecks(kindOf(id), s.includeApps);
+    jobs.push({ id, days: s.days, start: w.start, end: w.end, checks });
   }
   return { idleMinutes: schedules.idleMinutes, jobs };
 }
 
 // Today's state of each scheduled job on a laptop, for the page: { daily: {...}, apps: {...} } with status
 // 'done' | 'interrupted' | 'missed' | 'waiting' | 'running' | 'nocheck' (window over, no report) | 'off' (not today).
-function todayFor(schedules, laptop, checks, now = new Date()) {
+function todayFor(schedules, laptop, checks, now = new Date(), segments = []) {
   const date = localDate(now);
   const minutes = now.getHours() * 60 + now.getMinutes();
   const out = {};
   for (const id of jobIds(schedules)) {
-    const s = schedules[id];
-    if (!s.enabled || !inScope(s, laptop.name, laptop.branch)) continue;
+    const sched = schedules[id];
+    if (!sched.enabled || !inScope(sched, laptop)) continue;
+    const w = windowFor(sched, laptop, segments);
+    if (!w) continue;
+    const s = { ...sched, ...w };
     if (!s.days.includes(now.getDay())) { out[id] = { status: 'off' }; continue; }
     // Only the reports of today's current window: a window changed during the day starts over.
     const window = `${s.start}-${s.end}`;
@@ -117,6 +197,36 @@ function todayFor(schedules, laptop, checks, now = new Date()) {
 // before server 1.0.79 got "No banner on screen" and a Reco table score there). Returns view(check).
 function checkView() {
   return (c) => (c.part === 'apps' ? { ...c, banner: undefined, desktop: undefined, reco: undefined } : c);
+}
+
+// The two parts of one Daily check (the banner and desktop part, then its app tests part, reported one after the
+// other for the same schedule, time window, day and laptop) as one row: the first part's banner, desktop, Reco table
+// and Wi-Fi with the second part's app results. The status is the app tests part's when it did not finish. A merged
+// row has parts: [{ laptop, time }, ...] (both reports, to remove them together). Checks are shown through checkView.
+function mergeParts(list) {
+  const view = checkView();
+  const at = (c) => Date.parse(c.time) || 0;
+  const out = [];
+  for (const c of [...list].sort((a, b) => at(a) - at(b)).map(view)) {
+    if (c.part === 'apps') {
+      let pair = -1;
+      out.forEach((b, i) => {
+        if (b.part === 'basic' && b.laptop === c.laptop && b.job === c.job && b.date === c.date && b.window === c.window
+          && b.trigger === c.trigger && at(c) >= at(b) && at(c) - at(b) < 3 * 3600 * 1000) pair = i;
+      });
+      if (pair >= 0) {
+        const b = out[pair];
+        const unfinished = c.status !== 'done';
+        out[pair] = { ...b, part: 'both', apps: c.apps, appsNote: c.appsNote,
+          status: unfinished ? c.status : b.status,
+          reason: unfinished ? [c.reason && `App tests: ${c.reason}`, b.reason].filter(Boolean).join('; ') || undefined : b.reason,
+          wifi: b.wifi || c.wifi, parts: [{ laptop: b.laptop, time: b.time }, { laptop: c.laptop, time: c.time }] };
+        continue;
+      }
+    }
+    out.push(c);
+  }
+  return out;
 }
 
 const STATUS_LABEL = { done: 'Done', interrupted: 'Stopped: laptop used', missed: 'Not checked', nocheck: 'Not checked' };
@@ -140,16 +250,14 @@ function recoCell(r) {
   return r && r.total ? `${r.status === 'ok' ? 'Pass' : 'Fail'} (${r.shown}/${r.total})` : '';
 }
 
-function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, result = '', segmentFor = () => '' }) {
+function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, result = '', segmentFor = () => '', segments = [] }) {
   const inRange = (date) => (!from || date >= from) && (!to || date <= to);
   const wanted = (job, br) => (!type || type === kindOf(job)) && (!branch || br === branch);
   const header = ['Date', 'Time', 'Check', 'Started by', 'Branch', 'Laptop SKU', 'Laptop', 'Computer name', 'Status', 'Reason', 'Banner', 'Banner on screen', 'Desktop', 'Reco table', 'Desktop: not allowed', 'Desktop: missing', 'Wi-Fi', 'Apps passed', 'Test result'];
   const rows = []; // { base, apps: [{ target, status, ms, detail }], note }
-  const view = checkView(checks);
-  for (const saved of checks) {
-    // Removed on the History tab: not listed (but still counts as reported for the Not checked rows below).
-    if (saved.removed || !inRange(saved.date) || !wanted(saved.job, saved.branch)) continue;
-    const c = view(saved);
+  // Removed on the History tab: not listed (but still counts as reported for the Not checked rows below). A Daily
+  // check's two parts are one row (mergeParts).
+  for (const c of mergeParts(checks.filter((s) => !s.removed && inRange(s.date) && wanted(s.job, s.branch)))) {
     const t = new Date(c.time);
     rows.push({ ts: t.getTime(), apps: c.apps || [], note: c.appsNote || '', base: [c.date, t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), JOB_LABEL[kindOf(c.job)], c.trigger === 'now' ? 'Run now (App Tests page)' : 'Schedule',
       c.branch, c.sku || '', [c.make, c.model].filter(Boolean).join(' '), c.laptop, STATUS_LABEL[c.status] || c.status, c.reason || '',
@@ -180,10 +288,12 @@ function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, res
       day.setHours(0, 0, 0, 0);
       const date = localDate(day);
       if (!s.days.includes(day.getDay())) continue;
-      // Today counts only once the window is over.
-      if (date === today) { const now = new Date(); if (now.getHours() * 60 + now.getMinutes() < minutesOf(s.end)) continue; }
       for (const l of laptops) {
-        if (!inScope(s, l.name, l.branch) || (branch && l.branch !== branch)) continue;
+        if (!inScope(s, l) || (branch && l.branch !== branch)) continue;
+        const w = windowFor(s, l, segments);
+        if (!w) continue;
+        // Today counts only once the laptop's window is over.
+        if (date === today) { const now = new Date(); if (now.getHours() * 60 + now.getMinutes() < minutesOf(w.end)) continue; }
         if (checks.some((c) => c.laptop === l.name && c.job === id && c.date === date && c.trigger !== 'now')) continue;
         rows.push({ ts: day.getTime(), apps: [], note: '', base: [date, '', JOB_LABEL[kindOf(id)], 'Schedule', l.branch, l.sku || '', [l.make, l.model].filter(Boolean).join(' '), l.name, 'Not checked', 'No report: Sales Tools was closed or the laptop was off', '', '', '', '', '', '', ''] });
       }
@@ -204,8 +314,8 @@ function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, res
   // Segment (from the laptop's SKU in the database) right after Laptop SKU.
   const skuAt = keep.indexOf(header.indexOf('Laptop SKU')) + 1;
   const withSegment = (cells, segment) => [...cells.slice(0, skuAt), segment, ...cells.slice(skuAt)];
-  const segments = new Map();
-  const segmentOf = (sku) => { if (!sku) return ''; if (!segments.has(sku)) { let v = ''; try { v = segmentFor(sku) || ''; } catch {} segments.set(sku, v); } return segments.get(sku); };
+  const segmentCache = new Map();
+  const segmentOf = (sku) => { if (!sku) return ''; if (!segmentCache.has(sku)) { let v = ''; try { v = segmentFor(sku) || ''; } catch {} segmentCache.set(sku, v); } return segmentCache.get(sku); };
   const out = rows.map((r) => {
     const passed = r.apps.filter((a) => a.status === 'ok').length;
     return [...withSegment(keep.map((i) => r.base[i]), segmentOf(r.base[header.indexOf('Laptop SKU')])), r.apps.length ? `${passed} of ${r.apps.length}` : '', resultOf(r), ...appNames.map((name) => cell(r.apps.find((a) => a.target === name)))];
@@ -213,4 +323,4 @@ function csvRows({ checks, runs, schedules, laptops, from, to, branch, type, res
   return [[...withSegment(keep.map((i) => header[i]), 'Segment'), ...header.slice(-2), ...appNames], ...out];
 }
 
-module.exports = { JOBS, JOB_ID, kindOf, jobIds, checkView, cleanSchedules, scheduleFor, todayFor, csvRows, localDate, inScope };
+module.exports = { CHECKS, defaultChecks, JOBS, JOB_ID, kindOf, jobIds, checkView, mergeParts, windowFor, segmentsOf, matchesRules, cleanSchedules, scheduleFor, todayFor, csvRows, localDate, inScope };

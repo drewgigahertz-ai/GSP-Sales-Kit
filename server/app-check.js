@@ -7,8 +7,9 @@
 // per test, for Excel).
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { compareSku, compareBanner } = require('../electron/laptop-sku');
-const { cleanSchedules, scheduleFor, todayFor, csvRows, localDate, JOB_ID, kindOf, jobIds, checkView } = require('./app-check-schedule');
+const { cleanSchedules, scheduleFor, todayFor, csvRows, localDate, JOB_ID, kindOf, jobIds, mergeParts, windowFor, defaultChecks } = require('./app-check-schedule');
 
 const ONLINE_MS = 20 * 1000;
 // Reco Table target markets by DB hierarchy (as on Sales Tools' Reco Table, saleskit.html getSmtTargetMarket).
@@ -28,6 +29,9 @@ const text = (value, max = 60) => String(value ?? '').replace(/[\u0000-\u001f]/g
 const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
 
 // "1.0.46" >= "1.0.43": compares version numbers part by part (an empty version is the oldest).
+// A short id of a schedule key (what the laptop was sent and reports back with every check-in).
+const keyId = (key) => (key ? crypto.createHash('sha1').update(String(key)).digest('hex').slice(0, 16) : '');
+
 function atLeast(version, min) {
   const a = String(version || '').split('.').map(Number), b = String(min).split('.').map(Number);
   for (let i = 0; i < Math.max(a.length, b.length); i += 1) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
@@ -161,7 +165,7 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
   function saveLaptops() {
     if (!laptopsDirty) return;
     laptopsDirty = false;
-    const list = [...laptops.values()].map(({ name, branch, assignedBranch, user, version, make, model, sku, lastSeen, desktop }) => ({ name, branch, assignedBranch, user, version, make, model, sku, lastSeen, desktop }));
+    const list = [...laptops.values()].map(({ name, branch, assignedBranch, user, version, make, model, sku, lastSeen, desktop, schedHas, schedAt }) => ({ name, branch, assignedBranch, user, version, make, model, sku, lastSeen, desktop, schedHas, schedAt }));
     try { fs.writeFileSync(F.laptops, JSON.stringify(list, null, 1)); } catch { laptopsDirty = true; }
   }
   const saveTimer = setInterval(saveLaptops, 30 * 1000);
@@ -274,6 +278,36 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
     return known && known.branch ? { branch: String(known.branch).toUpperCase(), source: 'account' } : { branch: '', source: '' };
   }
 
+  // For the schedules' rules and times (app-check-schedule.js): every segment, sorted (read at most once a minute),
+  // where the laptop's SKU is on its branch's Reco Table ([{ market, tier }], each branch's table kept a minute), and
+  // the laptop as the rules see it ({ name, branch, segment, reco }; reco read only when a rule asks for it).
+  let segmentCache = { at: 0, list: [] };
+  function segmentList() {
+    if (Date.now() - segmentCache.at < 60000) return segmentCache.list;
+    let list = [];
+    try { list = listSegments(); } catch { /* no database yet */ }
+    segmentCache = { at: Date.now(), list: uniqueSegments([...list, ...targets.flatMap((t) => t.segments || [])]).sort() };
+    return segmentCache.list;
+  }
+  const recoCache = new Map();
+  function recoOf(l, branch) {
+    const sku = flatSku(l.sku);
+    if (!sku || !branch) return [];
+    let entry = recoCache.get(branch);
+    if (!entry || Date.now() - entry.at > 60000) {
+      let data = null;
+      try { data = recoFor(branch); } catch { data = null; }
+      entry = { at: Date.now(), slots: data ? recoSlots(data) : [] };
+      recoCache.set(branch, entry);
+    }
+    return entry.slots.filter((slot) => slot.items.some((i) => sameSku(i.sku, sku))).map((slot) => ({ market: slot.market, tier: slot.tier }));
+  }
+  function laptopInfo(l) {
+    const { branch } = branchOf(l);
+    let reco;
+    return { name: l.name, branch, segment: segmentOf(l), get reco() { if (reco === undefined) reco = recoOf(l, branch); return reco; } };
+  }
+
   // results.csv: when the list of apps changes, the old file is kept under another name and a new one starts.
   const csvHeader = () => ['Time', 'Laptop', 'Branch', ...targets.map((t) => t.name), 'Overall'].map(csvCell).join(',');
   function appendCsv(run) {
@@ -310,8 +344,16 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
       let needShowing = false;
       try { needShowing = Boolean(user) && !showingFor(l.name); } catch { needShowing = false; }
       // The laptop's schedule (Sales Tools 1.0.43+), sent when it is not the one the laptop already has.
-      const mine = scheduleFor(schedules, l.name, branchOf(l).branch);
+      const mine = scheduleFor(schedules, laptopInfo(l), segmentList());
       const scheduleKey = JSON.stringify(mine);
+      // The schedule the laptop holds (the key it reports with every check-in) and since when: the Schedules tab
+      // shows whether each laptop received the current one.
+      const has = keyId(typeof body.scheduleKey === 'string' ? body.scheduleKey : '');
+      if (has !== (l.schedHas || '')) {
+        l.schedHas = has;
+        l.schedAt = Date.now();
+        laptopsDirty = true;
+      }
       const reply = (answer) => ({ status: 200, body: { ...answer, needDesktop: !l.desktop, needShowing, ...(body.scheduleKey !== scheduleKey ? { schedule: { ...mine, key: scheduleKey } } : {}) } });
       // Cancel test on the page: a testing laptop (1.0.36+) stops after the app it is on; one that already
       // finished has nothing to stop.
@@ -329,8 +371,10 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
         const s = schedules[id] || (full ? cleanSchedules({}).daily : null);
         if (!s) return reply({ command: null });
         const daily = kindOf(id) === 'daily';
-        const checksOf = full || (daily && s.includeApps) ? ['banner', 'desktop', 'apps'] : daily ? ['banner', 'desktop'] : ['apps'];
-        return reply({ command: 'check', job: { id, days: [0, 1, 2, 3, 4, 5, 6], start: s.start, end: s.end, checks: checksOf } });
+        const checksOf = full ? ['banner', 'desktop', 'reco', 'apps'] : s.checks || defaultChecks(daily ? 'daily' : 'apps', s.includeApps);
+        // The laptop's own window (its branch's time); a skipped branch the schedule's.
+        const w = (!full && windowFor(s, laptopInfo(l), segmentList())) || s;
+        return reply({ command: 'check', job: { id, days: [0, 1, 2, 3, 4, 5, 6], start: w.start, end: w.end, checks: checksOf } });
       }
       // A laptop busy with a test gets the command on its next check-in after the test.
       if (body.busy || l.command !== 'run') return reply({ command: null });
@@ -431,15 +475,28 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
         wifi: text(body.wifi, 120) || undefined
       };
       if (body.phase !== 'missed') {
-        // Banner, desktop and Reco table: the Daily check's first part only (the app tests part sends no screen).
-        if (kindOf(job) === 'daily' && check.part !== 'apps') {
-          // The banner on screen at the check (what Sales Tools reported), against the laptop's SKU.
-          const s = body.showing && typeof body.showing === 'object' ? body.showing : {};
-          const banner = { banner: Boolean(s.kind), code: text(s.code), item: text(s.item, 160) };
-          check.banner = { status: banner.banner ? compareBanner(banner, l.sku, skuEntry(l)).status : 'nobanner', item: banner.item || undefined };
-          const d = desktopCheck(l);
-          check.desktop = { status: d.status, extra: d.extra, missing: d.missing, need: d.need };
-          check.reco = recoCheck(l, check.branch, s);
+        // Banner, desktop and Reco table: the first part of a check only (the app tests part sends no screen), each
+        // when the schedule has it (server 1.0.83), or when Sales Tools sent the screen or desktop for it (Run test).
+        const sch = schedules[job];
+        const want = sch && sch.checks ? sch.checks : defaultChecks(kindOf(job), sch && sch.includeApps);
+        if (check.part === 'basic' || (!check.part && kindOf(job) === 'daily')) {
+          const sent = body.showing && typeof body.showing === 'object' ? body.showing : null;
+          if (want.includes('banner') || 'showing' in body) {
+            // The banner on screen at the check (what Sales Tools reported), against the laptop's SKU.
+            const s = sent || {};
+            const banner = { banner: Boolean(s.kind), code: text(s.code), item: text(s.item, 160) };
+            check.banner = { status: banner.banner ? compareBanner(banner, l.sku, skuEntry(l)).status : 'nobanner', item: banner.item || undefined };
+          }
+          if (want.includes('desktop') || Array.isArray(body.desktop)) {
+            const d = desktopCheck(l);
+            check.desktop = { status: d.status, extra: d.extra, missing: d.missing, need: d.need };
+          }
+          if (want.includes('reco')) {
+            // This laptop's screen: what it sent, else what it shows now (a schedule without the banner check).
+            let s = sent;
+            if (!s) { try { s = showingFor(l.name) || {}; } catch { s = {}; } }
+            check.reco = recoCheck(l, check.branch, s);
+          }
         }
         if (Array.isArray(body.apps)) {
           check.apps = body.apps.slice(0, 40).map((r) => ({ target: text(r && r.target), status: text(r && r.status, 20), detail: text(r && r.detail, 300), ...(Number.isFinite(r && r.ms) ? { ms: r.ms } : {}) }));
@@ -522,8 +579,8 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
     if ((route === '/app-check/api/checks.csv' || route === '/app-check/api/results.csv') && request.method === 'GET') {
       const q = url.searchParams;
       const day = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? v : '');
-      const list = [...laptops.values()].map((l) => ({ name: l.name, branch: branchOf(l).branch, sku: l.sku, make: l.make, model: l.model }));
-      const rows = csvRows({ checks: readLines(F.checks), runs: readLines(F.runs), schedules, laptops: list, from: day(q.get('from')), to: day(q.get('to')), branch: text(q.get('branch'), 40).toUpperCase(), type: ['daily', 'apps', 'manual'].includes(q.get('type')) ? q.get('type') : '', result: ['PASS', 'CHECK'].includes(q.get('result')) ? q.get('result') : '', segmentFor: (sku) => segmentOf({ sku }) });
+      const list = [...laptops.values()].map((l) => Object.defineProperties({ sku: l.sku, make: l.make, model: l.model }, Object.getOwnPropertyDescriptors(laptopInfo(l))));
+      const rows = csvRows({ segments: segmentList(), checks: readLines(F.checks), runs: readLines(F.runs), schedules, laptops: list, from: day(q.get('from')), to: day(q.get('to')), branch: text(q.get('branch'), 40).toUpperCase(), type: ['daily', 'apps', 'manual'].includes(q.get('type')) ? q.get('type') : '', result: ['PASS', 'CHECK'].includes(q.get('result')) ? q.get('result') : '', segmentFor: (sku) => segmentOf({ sku }) });
       response.writeHead(200, { 'Cache-Control': 'no-store', 'Content-Type': 'text/csv; charset=utf-8' });
       response.end(`\ufeff${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`);
       return;
@@ -566,19 +623,9 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
         }
         appStatus.set(run.laptop, byApp);
       }
-      // Where each laptop's Laptop SKU is on its branch's Reco Table: [{ market, tier }] (pick, DB laptop or
-      // alternative), for choosing Reco Table laptops to test or schedule. Each branch's Reco Table read once.
-      const slotsOf = new Map();
-      const recoOf = (l, branch) => {
-        const sku = flatSku(l.sku);
-        if (!sku || !branch) return [];
-        if (!slotsOf.has(branch)) {
-          let data = null;
-          try { data = recoFor(branch); } catch { data = null; }
-          slotsOf.set(branch, data ? recoSlots(data) : []);
-        }
-        return slotsOf.get(branch).filter((slot) => slot.items.some((i) => sameSku(i.sku, sku))).map((slot) => ({ market: slot.market, tier: slot.tier }));
-      };
+      // reco: where each laptop's Laptop SKU is on its branch's Reco Table: [{ market, tier }] (pick, DB laptop or
+      // alternative), for choosing Reco Table laptops to test or schedule (recoOf).
+      const segs = segmentList();
       const list = [...laptops.values()]
         .map((l) => ({ l, ...branchOf(l) }))
         .sort((a, b) => (a.branch || '~').localeCompare(b.branch || '~') || a.l.name.localeCompare(b.l.name))
@@ -588,16 +635,19 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
           try { showing = now - l.lastSeen < ONLINE_MS ? showingFor(l.name) : null; } catch { /* not reported */ }
           // Is the banner on screen this laptop's own (its Laptop SKU)?
           if (showing && showing.banner) showing = { ...showing, check: compareBanner(showing, l.sku, skuEntry(l)).status };
-          return { today: todayFor(schedules, { name: l.name, branch }, checks), showing, reco: recoOf(l, branch), name: l.name, branch, branchSource: source, user: l.user, version: l.version, make: l.make, model: l.model, sku: l.sku || '', skuCheck: skuCheckOf(l), desktop: desktopCheck(l), segment, apps: targetsForSegment(targets, segment).map((t) => t.name), online: now - l.lastSeen < ONLINE_MS, lastSeen: l.lastSeen, current: l.current, waiting: Boolean(l.command), last: lastRun.get(l.name) || null, appStatus: appStatus.get(l.name) || {} };
+          const reco = recoOf(l, branch);
+          // Did the laptop receive its current schedule? 'ok' (it holds it), 'none' (it holds it: nothing to run),
+          // 'waiting' (not yet: it gets it at its next check-in), 'old' (Sales Tools before 1.0.43 has no schedules).
+          const mine = scheduleFor(schedules, { name: l.name, branch, segment, reco }, segs);
+          const sched = !atLeast(l.version, '1.0.43') ? 'old' : l.schedHas === keyId(JSON.stringify(mine)) ? (mine.jobs.length ? 'ok' : 'none') : 'waiting';
+          return { schedule: { status: sched, at: l.schedAt || 0, jobs: mine.jobs.map((j) => j.id) }, today: todayFor(schedules, { name: l.name, branch, segment, reco }, checks, new Date(), segs), showing, reco, name: l.name, branch, branchSource: source, user: l.user, version: l.version, make: l.make, model: l.model, sku: l.sku || '', skuCheck: skuCheckOf(l), desktop: desktopCheck(l), segment, apps: targetsForSegment(targets, segment).map((t) => t.name), online: now - l.lastSeen < ONLINE_MS, lastSeen: l.lastSeen, current: l.current, waiting: Boolean(l.command), last: lastRun.get(l.name) || null, appStatus: appStatus.get(l.name) || {} };
         });
-      let segments = [];
-      try { segments = listSegments(); } catch { /* no database yet */ }
-      segments = uniqueSegments([...segments, ...targets.flatMap((t) => t.segments || [])]).sort();
+      const segments = segs;
       // Branches to choose from when setting a laptop's branch: SalesKit's branch list, HO, and any in use.
       let branches = [];
       try { branches = listBranches(); } catch { /* no database yet */ }
       branches = [...new Set(['HO', ...branches, ...list.map((l) => l.branch)].filter(Boolean).map((b) => String(b).toUpperCase()))].sort();
-      return send(response, 200, { now: Date.now(), me: user.displayName, laptops: list, branches, history: history.filter((h) => !h.removed).sort((a, b) => Date.parse(b.time) - Date.parse(a.time)).slice(0, 100), targets, segments, demoFolder, desktopAllowed, dataDir, schedules, checks: ((view) => checks.filter((c) => !c.removed).slice(-300).reverse().map(view))(checkView(checks)) });
+      return send(response, 200, { now: Date.now(), me: user.displayName, laptops: list, branches, history: history.filter((h) => !h.removed).sort((a, b) => Date.parse(b.time) - Date.parse(a.time)).slice(0, 100), targets, segments, demoFolder, desktopAllowed, dataDir, schedules, checks: mergeParts(checks.filter((c) => !c.removed).slice(-300)).reverse() });
     }
     if (request.method !== 'POST') return send(response, 404, { error: 'Not found.' });
     const body = await readBody(request);
@@ -647,6 +697,7 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
       if (!list.length || list.some((t) => !t)) return send(response, 400, { error: 'Every app needs a name and a keyword, and "Open a demo file" needs a file type or a specific file.' });
       if (new Set(list.map((t) => t.name.toLowerCase())).size !== list.length) return send(response, 400, { error: 'Two apps have the same name.' });
       targets = list;
+      segmentCache.at = 0;
       demoFolder = text(body.demoFolder, 260).replace(/^["']+|["']+$/g, '');
       if (typeof body.desktopAllowed === "string") desktopAllowed = body.desktopAllowed.slice(0, 2000);
       saveSettings();
@@ -661,8 +712,12 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
         const s = schedules[id];
         const label = `${kindOf(id) === 'daily' ? 'Daily check' : 'App tests'}${s.name ? ` "${s.name}"` : ''}`;
         if (!s.enabled) return `${label} off`;
-        const who = s.scope.mode === 'all' ? 'all laptops' : s.scope.mode === 'branches' ? `${s.scope.branches.length} branch(es)` : `${s.scope.laptops.length} laptop(s)`;
-        return `${label} ${s.start}-${s.end} on ${who}`;
+        const sc = s.scope;
+        const who = sc.mode === 'laptops' ? `${sc.laptops.length} laptop(s)`
+          : [sc.branches.length ? `${sc.branches.length} branch(es)` : 'all branches', sc.segments.length && sc.segments.join('/'), sc.reco && (sc.reco === '*' ? 'Reco Table' : sc.reco)].filter(Boolean).join(', ');
+        const what = (s.checks || []).map((c) => ({ banner: 'banner', desktop: 'desktop', reco: 'Reco table', apps: 'apps' }[c])).join('+');
+        const when = s.timeMode === 'branch' ? `per branch (${Object.keys(s.branchTimes).length} set)` : `${s.start}-${s.end}`;
+        return `${label} (${what}) ${when}${s.segmentGap ? `, segments ${s.segmentGap} min apart` : ''} on ${who}`;
       };
       log('info', `${user.displayName} changed the schedules: ${jobIds(schedules).map(say).join('; ')}`);
       return send(response, 200, { ok: true, schedules });
@@ -681,22 +736,24 @@ function createAppCheck({ dataDir, accounts, canAdmin, log = () => {}, getLogoPa
     // but no longer shows on the page, in the CSV, on the Laptops tab or in Monitoring.
     if (route === '/app-check/api/remove') {
       const key = (x) => (x && typeof x === 'object' ? `${text(x.laptop, 80)}|${text(x.time, 40)}` : '');
-      const want = { [F.checks]: key(body.check), [F.runs]: key(body.run) };
+      // check: one report, or checks: a Daily check's two parts (one History row).
+      const keys = (list) => new Set(list.map(key).filter((k) => k && k !== '|'));
+      const want = { [F.checks]: keys(Array.isArray(body.checks) ? body.checks.slice(0, 4) : [body.check]), [F.runs]: keys([body.run]) };
       let removed = 0;
       for (const [file, k] of Object.entries(want)) {
-        if (!k || k === '|') continue;
+        if (!k.size) continue;
         const list = file === F.checks ? checks : history;
-        for (const item of list) if (`${item.laptop}|${item.time}` === k && !item.removed) { item.removed = true; removed++; }
+        for (const item of list) if (k.has(`${item.laptop}|${item.time}`) && !item.removed) { item.removed = true; removed++; }
         let changed = false;
         const lines = readLines(file).map((item) => {
-          if (`${item.laptop}|${item.time}` !== k || item.removed) return item;
+          if (!k.has(`${item.laptop}|${item.time}`) || item.removed) return item;
           changed = true;
           return { ...item, removed: true, removedBy: user.displayName, removedAt: new Date().toISOString() };
         });
         if (changed) fs.writeFileSync(file, lines.map((item) => JSON.stringify(item)).join('\n') + '\n');
       }
       if (!removed) return send(response, 404, { error: 'Already removed.' });
-      log('info', `${user.displayName} removed a History row (${text(body.check ? body.check.laptop : body.run && body.run.laptop, 80)})`);
+      log('info', `${user.displayName} removed a History row (${text((body.check || (body.checks || [])[0] || body.run || {}).laptop, 80)})`);
       return send(response, 200, { ok: true });
     }
     if (route === '/app-check/api/clear') {

@@ -1263,8 +1263,8 @@
       const query = $('productSearch').value.trim().replace(/\s+/g, ' ').toLowerCase();
       const rows = bannerItems.filter((item) => {
         const price = priceFor(item);
-        // Only laptops with a price (or a clearance banner) are listed.
-        if (!price.hasPrice && !price.ageingOnly) return false;
+        // Only laptops with a price (or a clearance banner, or in LAST UNIT) are listed.
+        if (!price.hasPrice && !price.ageingOnly && !item.lastUnit) return false;
         // A branch shows only the laptops in stock there.
         if (selectedBranch && !stockAt(item)) return false;
         if (selectedBranch && showPromoOnly && !branchPrice(item)) return false;
@@ -1315,10 +1315,10 @@
         const code = document.createElement('small');
         code.textContent = row.itemCode;
         code.title = row.itemCode;
-        if (row.ageingBanner) {
+        if (redFor(row) || row.ageingBanner) {
           const tag = document.createElement('span');
           tag.className = 'ageing-tag';
-          tag.textContent = 'clearance';
+          tag.textContent = redFor(row) ? 'last unit' : 'clearance';
           code.appendChild(tag);
         }
         if (stockAt(row)) {
@@ -1335,7 +1335,7 @@
           code.prepend(tag);
         }
         const price = priceFor(row);
-        if (!price.hasPrice && !price.ageingOnly) {
+        if (!price.hasPrice && !price.ageingOnly && !row.lastUnit) {
           const badge = document.createElement('span');
           badge.className = 'no-price-tag';
           badge.textContent = 'no price';
@@ -1399,20 +1399,29 @@
       });
     }
 
-    // Draws the laptop's clearance banner (banner-clearance.js) on the stage; options as BannerClearance.draw.
+    // The red Last unit sale banner's details when the laptop gets it: in LAST UNIT with INV above 0 (item.lastUnit),
+    // or with an AGEING promo at the selected branch (or everywhere). It takes the clearance banner's place.
+    function redFor(item) {
+      return item && item.redBanner && (item.lastUnit || priceFor(item).ageingPromo) ? item.redBanner : null;
+    }
+    // The drawn banner's details: the red one, else the clearance banner (AGEING BANNER MONITORING).
+    const drawnFor = (item) => redFor(item) || (item && item.clearance) || null;
+    // Draws the laptop's clearance (or red Last unit sale) banner (banner-clearance.js) on the stage; options as
+    // BannerClearance.draw.
     let clearanceDrawing = 0;
-    async function clearanceUrls(item) {
+    async function clearanceUrls(details) {
       const logo = !$('gigaLogoImage').hidden && $('gigaLogoImage').getAttribute('src') ? $('gigaLogoImage').src : '';
-      const freebies = await Promise.all((item.clearance.freebies || []).map((f) => pictureUrl(f.picture)));
+      const freebies = await Promise.all((details.freebies || []).map((f) => pictureUrl(f.picture)));
       return { logo, freebies };
     }
     async function drawClearance(item, canvas = $('clearanceCanvas'), options = {}) {
-      if (!window.BannerClearance || !item || !item.clearance) return null;
+      const details = drawnFor(item);
+      if (!window.BannerClearance || !details) return null;
       const drawing = canvas === $('clearanceCanvas') ? ++clearanceDrawing : 0;
-      const urls = await clearanceUrls(item);
+      const urls = await clearanceUrls(details);
       if (drawing && drawing !== clearanceDrawing) return null;
       const target = drawing ? document.createElement('canvas') : canvas;
-      await BannerClearance.draw(target, item.clearance, urls, options);
+      await BannerClearance.draw(target, details, urls, { ...options, layout: redFor(item) ? 'lastunit' : 'main' });
       if (drawing) {
         if (drawing !== clearanceDrawing) return null;
         canvas.width = target.width; canvas.height = target.height;
@@ -1423,15 +1432,18 @@
 
     function showBannerView(item, view) {
       // AGEING promo laptops (and ageing laptops not in LAPTOP RAW) only have the clearance banner.
-      const ageingOnly = Boolean(item.ageingOnly || priceFor(item).ageingOnly);
-      // The ageing view is the clearance banner (AGEING BANNER MONITORING) when the laptop has one, else the
-      // ready-made AGEING BANNER picture.
-      const hasAgeing = Boolean(item.clearance || item.ageingBanner);
+      // A LAST UNIT laptop without a price shows only the red banner too.
+      const ageingOnly = Boolean(item.ageingOnly || priceFor(item).ageingOnly || (item.lastUnit && !priceFor(item).hasPrice));
+      // The ageing view is the red Last unit sale banner (LAST UNIT, AGEING promos), else the clearance banner
+      // (AGEING BANNER MONITORING) when the laptop has one, else the ready-made AGEING BANNER picture.
+      const drawn = Boolean(drawnFor(item));
+      const hasAgeing = Boolean(drawn || item.ageingBanner);
       bannerView = ageingOnly || (hasAgeing && view === 'ageing') ? 'ageing' : 'generated';
-      $('wrap').classList.toggle('show-ageing', bannerView === 'ageing' && !item.clearance);
-      $('wrap').classList.toggle('show-clearance', bannerView === 'ageing' && Boolean(item.clearance));
-      if (bannerView === 'ageing' && item.clearance) drawClearance(item);
+      $('wrap').classList.toggle('show-ageing', bannerView === 'ageing' && !drawn);
+      $('wrap').classList.toggle('show-clearance', bannerView === 'ageing' && drawn);
+      if (bannerView === 'ageing' && drawn) drawClearance(item);
       const choose = $('bannerViewSwitch');
+      choose.querySelector('[data-view="ageing"]').textContent = redFor(item) ? 'Last unit banner' : 'Clearance banner';
       choose.hidden = !hasAgeing || ageingOnly;
       choose.querySelectorAll('button').forEach((button) => {
         const active = button.dataset.view === bannerView;
@@ -1527,6 +1539,7 @@
         const image = document.createElement('img');
         image.className = 'picture-slot';
         await setPicture(image, picture.picture, promoLabel(picture.name));
+        if (!image.hidden) image.src = await clearDarkBackground(image.src);
         return image;
       }));
       if (version !== promoRenderVersion) return;
@@ -1535,6 +1548,146 @@
       box.style.gridTemplateColumns = `repeat(${Math.max(1, shown.length)}, minmax(0, 1fr))`;
       box.style.gridTemplateRows = 'minmax(0, 1fr)';
       box.replaceChildren(...shown);
+    }
+
+    // A promo picture made on a black background (a JPG, or a PNG saved without see-through) showed as a black box
+    // on the light banner. When most of the picture's border is near black, the near-black area joined to the border
+    // (and black holes inside bright lettering) is made see-through, and smooth dark shadows and coloured glows
+    // joined to it fade. Dark products (a black speaker, chair or watch) have some texture and stay solid. Pictures
+    // that are already see-through, or have a light or coloured border, are left as they are. Kept per address.
+    const clearedPictures = new Map();
+    function clearDarkBackground(url) {
+      if (!url) return Promise.resolve(url);
+      if (!clearedPictures.has(url)) clearedPictures.set(url, new Promise((resolve) => {
+        const image = new Image();
+        image.onload = () => {
+          try { resolve(clearDarkPixels(image) || url); } catch { resolve(url); }
+        };
+        image.onerror = () => resolve(url);
+        image.src = url;
+      }));
+      return clearedPictures.get(url);
+    }
+    function clearDarkPixels(image) {
+      const scale = Math.min(1, 1800 / Math.max(image.naturalWidth, image.naturalHeight));
+      const w = Math.max(1, Math.round(image.naturalWidth * scale));
+      const h = Math.max(1, Math.round(image.naturalHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      context.drawImage(image, 0, 0, w, h);
+      const pixels = context.getImageData(0, 0, w, h);
+      const d = pixels.data;
+      const DARK = 12, SOFT = 40;
+      const level = (i) => Math.max(d[i], d[i + 1], d[i + 2]);
+      // The border: at least 85% of it opaque and near black.
+      let edge = 0, dark = 0;
+      const look = (x, y) => { const i = (y * w + x) * 4; edge++; if (d[i + 3] > 240 && level(i) < DARK) dark++; };
+      for (let x = 0; x < w; x++) { look(x, 0); look(x, h - 1); }
+      for (let y = 1; y < h - 1; y++) { look(0, y); look(w - 1, y); }
+      if (dark < edge * 0.85) return null;
+      // Fill from the border through near-black pixels.
+      const clear = new Uint8Array(w * h);
+      const stack = [];
+      const push = (x, y) => {
+        const p = y * w + x;
+        if (clear[p] || level(p * 4) >= DARK) return;
+        clear[p] = 1;
+        stack.push(p);
+      };
+      for (let x = 0; x < w; x++) { push(x, 0); push(x, h - 1); }
+      for (let y = 0; y < h; y++) { push(0, y); push(w - 1, y); }
+      while (stack.length) {
+        const p = stack.pop();
+        const x = p % w, y = (p - x) / w;
+        if (x > 0) push(x - 1, y);
+        if (x < w - 1) push(x + 1, y);
+        if (y > 0) push(x, y - 1);
+        if (y < h - 1) push(x, y + 1);
+      }
+      // A coloured glow on the black (light around the picture) joined to the cleared area becomes see-through in
+      // step with its brightness, keeping its colour; dark grey or black objects stay solid.
+      const GLOW = 150;
+      // Black holes inside bright lettering (the inside of an O) are background too: a near-black area cut off from
+      // the border whose surrounding pixels are bright. A black part of a product (a screen in a dark bezel) stays.
+      const seen = new Uint8Array(w * h);
+      for (let start = 0; start < w * h; start++) {
+        if (clear[start] || seen[start] || level(start * 4) >= DARK) continue;
+        const area = [start];
+        seen[start] = 1;
+        let around = 0, bright = 0;
+        for (let k = 0; k < area.length; k++) {
+          const p = area[k];
+          const x = p % w, y = (p - x) / w;
+          for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1]) {
+            if (q < 0 || seen[q]) continue;
+            if (level(q * 4) < DARK && !clear[q]) { seen[q] = 1; area.push(q); continue; }
+            around++;
+            if (level(q * 4) > 150) bright++;
+          }
+        }
+        if (around && bright >= around * 0.6) area.forEach((p) => { clear[p] = 1; });
+      }
+      const SHADE = 34;
+      // Smooth: the 3x3 square around the pixel changes by little (a soft shadow or glow, not a product's texture).
+      const smooth = (p) => {
+        const x = p % w, y = (p - x) / w;
+        if (x < 1 || y < 1 || x > w - 2 || y > h - 2) return true;
+        let lo = 255, hi = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const m = level((p + dy * w + dx) * 4);
+          if (m < lo) lo = m;
+          if (m > hi) hi = m;
+        }
+        return hi - lo <= 5;
+      };
+      const glowing = (i) => {
+        const m = level(i);
+        if (m < SHADE) return smooth(i / 4);
+        return m < GLOW && m - Math.min(d[i], d[i + 1], d[i + 2]) > m * 0.5;
+      };
+      const glow = new Uint8Array(w * h);
+      const spread = (p) => {
+        if (clear[p] || glow[p] || !glowing(p * 4)) return;
+        glow[p] = 1;
+        stack.push(p);
+      };
+      for (let p = 0; p < w * h; p++) {
+        if (!clear[p]) continue;
+        const x = p % w, y = (p - x) / w;
+        if (x > 0) spread(p - 1);
+        if (x < w - 1) spread(p + 1);
+        if (y > 0) spread(p - w);
+        if (y < h - 1) spread(p + w);
+      }
+      while (stack.length) {
+        const p = stack.pop();
+        const x = p % w, y = (p - x) / w;
+        if (x > 0) spread(p - 1);
+        if (x < w - 1) spread(p + 1);
+        if (y > 0) spread(p - w);
+        if (y < h - 1) spread(p + w);
+      }
+      const unmix = (i, alpha) => {
+        d[i] = Math.min(255, d[i] / alpha);
+        d[i + 1] = Math.min(255, d[i + 1] / alpha);
+        d[i + 2] = Math.min(255, d[i + 2] / alpha);
+        d[i + 3] = Math.round(d[i + 3] * alpha);
+      };
+      // Clear the filled pixels; dim pixels next to them fade in (brightened back, so no grey fringe).
+      for (let p = 0; p < w * h; p++) {
+        const i = p * 4;
+        if (clear[p]) { d[i + 3] = 0; continue; }
+        const m = level(i);
+        if (glow[p]) { unmix(i, Math.max(0.2, m / GLOW)); continue; }
+        const x = p % w, y = (p - x) / w;
+        const beside = (x > 0 && clear[p - 1]) || (x < w - 1 && clear[p + 1]) || (y > 0 && clear[p - w]) || (y < h - 1 && clear[p + w]);
+        if (!beside || m >= SOFT) continue;
+        unmix(i, Math.max(0.35, m / SOFT));
+      }
+      context.putImageData(pixels, 0, 0);
+      return canvas.toDataURL('image/png');
     }
 
     function promoLabel(name) {
@@ -1679,7 +1832,7 @@
       $('bannerStatus').textContent = 'Preparing the banner…';
       try {
         let url;
-        if (bannerView === 'ageing' && item.clearance) {
+        if (bannerView === 'ageing' && drawnFor(item)) {
           // 3840×2160, drawn again leaving out any picture the canvas may not save.
           const canvas = await drawClearance(item, document.createElement('canvas'), { readableOnly: true });
           url = canvas.toDataURL('image/png');
