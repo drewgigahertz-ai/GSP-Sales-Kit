@@ -34,7 +34,11 @@
     yesterday.setDate(yesterday.getDate() - 1);
     el.classList.toggle('is-old', day < yesterday);
     el.innerHTML = '<i class="bi bi-box-seam" aria-hidden="true"></i>';
-    el.appendChild(document.createTextNode(`Stock as of ${day.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`));
+    // The day's file is saved over every hour: its time too ("Stock as of Dec 8, 2026, 11:00 PM"), from server 1.0.90.
+    const saved = new Date((data && data.inventoryUpdatedAt) || '');
+    const sameDay = !Number.isNaN(saved.getTime()) && saved.toDateString() === day.toDateString();
+    const time = sameDay ? `, ${saved.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}` : '';
+    el.appendChild(document.createTextNode(`Stock as of ${day.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}${time}`));
     el.title = 'Branch stock from the inventory file uploaded to the server';
     el.hidden = false;
   };

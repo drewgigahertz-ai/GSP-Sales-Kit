@@ -11,6 +11,8 @@ const { makeBranchDetails } = require('./branch-details');
 const { makeLaptopDatabase, specsRowsFromLaptopDb } = require('./laptop-database');
 const { otherProducts } = require('./other-prices');
 const { pricingExtras } = require('./pricing-extras');
+const { bundleSets } = require('./bundle-sets');
+const { laptopSellout } = require('./laptop-sellout');
 const { nonLaptopKsp } = require('./non-laptop-ksp');
 const { inventoryStock, itemKey: inventoryKey } = require('./inventory-csv');
 
@@ -25,6 +27,7 @@ const SHEET_TABLES = new Set([
   'last_unit',
   'other_prices',
   'pricing_extras',
+  'bundle_sets',
   'non_laptop_ksp',
   'usability',
   'branch_details',
@@ -39,6 +42,7 @@ const SHEET_TABLES = new Set([
   'promo_icons',
   'laptop_database',
   'inventory_stock',
+  'laptop_sellout',
   'logo'
 ]);
 
@@ -600,10 +604,27 @@ function getInitialData() {
     laptopDatabase,
     // The inventory CSV's date ('YYYY-MM-DD'), shown as "Stock as of …"; '' while the stock is LAPTOP DB's.
     inventoryAsOf: inventory.byItem.size ? inventory.asOf : '',
+    // When that CSV was last saved (ISO; it is updated every hour through the day), shown as the time.
+    inventoryUpdatedAt: inventory.byItem.size ? inventory.updatedAt : '',
     // Quotation: desktops, mobiles and attachments with their selling prices (other-prices.js).
     otherProducts: otherProducts(getRows('other_prices')),
     // PRICING MATRIX tab: each promo's dates, incentives and vendor freebies' claiming, by 'kind|ITEM|PROMO'.
     pricingExtras: pricingExtras(getRows('pricing_extras')),
+    // PRICING MATRIX tab: each bundle's freebies (SET OF BUNDLE2), by BUNDLE CODE in upper case: [{ name, worth }].
+    bundleSets: bundleSets(getRows('bundle_sets')),
+    // LAPTOP DSI tab: sellout per laptop, branch and day (DB sheet A–E) and the inventory CSV's stock of every laptop
+    // (also those not in LAPTOP DB), each laptop by its key (inventory-csv.js itemKey) with its name.
+    laptopDsi: (() => {
+      const { sellout, names } = laptopSellout(getRows('laptop_sellout'));
+      const inventory = {};
+      for (const row of getRows('inventory_stock')) {
+        let stock = {};
+        try { stock = JSON.parse(row.stock || '{}') || {}; } catch { /* a broken row has no stock */ }
+        inventory[row.item_key] = stock;
+        if (!names[row.item_key]) names[row.item_key] = row.item;
+      }
+      return { sellout, names, inventory };
+    })(),
     // Quotation: desktops', mobiles' and accessories' key selling points (NON-LAPTOP KSP), by ITEM DESC in upper case.
     nonLaptopKsp: nonLaptopKsp(getRows('non_laptop_ksp')),
     ukspPerSkuData,

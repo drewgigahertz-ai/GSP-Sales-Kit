@@ -23,12 +23,14 @@ const { AGEING_BANNER_SHEET, AGEING_BANNER_RANGE, ageingBannerCollection } = req
 const { USABILITY_SHEET, USABILITY_DV_SHEET, USABILITY_DV_RANGE, usabilityCollection, isUsabilityHeader } = require('./app-usability');
 const { BRANCH_DETAILS_RANGE, branchDetailsCollection } = require('./branch-details');
 const { RECO_DB_SHEET, RECO_DB_RANGE, recoDbCollection } = require('./reco-db');
+const { SELLOUT_RANGE, selloutCollection } = require('./laptop-sellout');
 const { readPriceMatrix } = require('./price-matrix');
 const { PROMO_IMAGES_SHEET, readPromoIcons } = require('./promo-icons');
 const { BRANCH_QR_SHEET, BRANCH_QR_RANGE, branchQrCollection } = require('./branch-qr');
 const { readAgeingMonitoring, readLastUnit, lastUnitCollection } = require('./ageing-monitoring');
 const { readOtherPrices } = require('./other-prices');
 const { readPricingExtras } = require('./pricing-extras');
+const { readBundleSets, SET_OF_BUNDLE_SHEET } = require('./bundle-sets');
 const { NON_LAPTOP_KSP_SHEET, readNonLaptopKsp } = require('./non-laptop-ksp');
 const {
   LAPTOP_DATABASE_SHEET, LAPTOP_DATABASE_RANGE, UKSP_ICON_SHEET, UKSP_ICON_RANGE,
@@ -259,6 +261,11 @@ async function fetchSpreadsheetData({ credentialsPath, spreadsheetId = DEFAULT_S
     const extras = await readPricingExtras(sheets, priceMatrixSpreadsheetId, (message) => onProgress({ phase: 'warning', message: `${message}; skipped for the Pricing Matrix.` }))
       .catch((error) => { onProgress({ phase: 'warning', message: `Pricing Matrix extras: ${error.message}` }); return null; });
     if (extras && extras.rows.length) result.pricing_extras = extras;
+    // PRICING MATRIX tab: each bundle's freebies (SET OF BUNDLE2, bundle-sets.js). When they cannot be read, the last
+    // synced ones stay.
+    const sets = await readBundleSets(sheets, priceMatrixSpreadsheetId)
+      .catch((error) => { onProgress({ phase: 'warning', message: `${SET_OF_BUNDLE_SHEET}: ${error.message}; the last synced bundle freebies are kept for the Pricing Matrix.` }); return null; });
+    if (sets && sets.rows.length) result.bundle_sets = sets;
   }
 
   // Quotation: the key selling points of desktops, mobiles and accessories (NON-LAPTOP KSP, see non-laptop-ksp.js),
@@ -347,6 +354,19 @@ async function fetchSpreadsheetData({ credentialsPath, spreadsheetId = DEFAULT_S
       valueRenderOption: 'FORMATTED_VALUE'
     });
     result.reco_db = recoDbCollection(response.data.values || []);
+    // LAPTOP DSI tab: the laptops' sellout per branch and day, from the same sheet's A–E (see laptop-sellout.js).
+    // When it cannot be read, the last synced sellout is kept.
+    try {
+      const sellout = await sheets.spreadsheets.values.get({
+        spreadsheetId,
+        range: `'${recoDbTitle.replace(/'/g, "''")}'!${SELLOUT_RANGE}`,
+        valueRenderOption: 'FORMATTED_VALUE'
+      });
+      const collection = selloutCollection(sellout.data.values || []);
+      if (collection.rows.length) result.laptop_sellout = collection;
+    } catch (error) {
+      onProgress({ phase: 'warning', message: `DB sellout: ${error.message}; the last synced laptop sellout is kept for LAPTOP DSI.` });
+    }
   }
 
   return result;

@@ -24,7 +24,7 @@ const { buildDataHealth } = require('./data-health');
 const { createAppCheck } = require('./app-check');
 const { createWebAdmin } = require('./web-admin');
 const { skuChoices, skuKey } = require('../electron/laptop-sku');
-const { readInventoryCsv } = require('../electron/inventory-csv');
+const { readInventoryCsv, findNewestCsv } = require('../electron/inventory-csv');
 const { version: APP_VERSION } = require('../package.json');
 
 const APP_NAME = 'GigaHertz SalesKit Server';
@@ -50,11 +50,14 @@ let apiError = '';
 let activeSync = null;
 let syncProgress = null;
 let syncTimer = null;
-// Branch stock from the inventory CSV on Z: (electron/inventory-csv.js): read on every sync and every hour.
+// Branch stock from the inventory CSV on Z: (electron/inventory-csv.js): read on every sync, and again as soon as
+// the file is saved over (the day's file is updated every hour): the folder is looked at every 5 minutes.
 let inventoryTimer = null;
 // The last read: { ok, file, asOf, laptops, branches, checkedAt } or { ok: false, error, checkedAt } (dashboard).
 let inventoryStatus = null;
-const INVENTORY_CHECK_MS = 60 * 60 * 1000;
+const INVENTORY_CHECK_MS = 5 * 60 * 1000;
+// A file saved less than this long ago may still be being copied: it is read at the next look.
+const INVENTORY_SETTLE_MS = 60 * 1000;
 let nextSyncAt = null;
 let quitting = false;
 let trayHintShown = false;
@@ -582,13 +585,14 @@ function startPriceWatch() {
 function readInventory() {
   if (settings.stockSource === 'laptopdb' || !settings.inventoryFolder) {
     inventoryStatus = null;
-    return { collection: 'inventory_stock', columns: ['item_key', 'item', 'stock', 'as_of', 'file'], rows: [] };
+    return { collection: 'inventory_stock', columns: ['item_key', 'item', 'stock', 'as_of', 'file', 'updated'], rows: [] };
   }
   const checkedAt = new Date().toISOString();
   try {
     const { collection, summary } = readInventoryCsv(settings.inventoryFolder);
     if (!inventoryStatus || !inventoryStatus.ok || inventoryStatus.file !== summary.file || inventoryStatus.modified !== summary.modified) {
-      log('success', `Inventory: ${summary.file} read (stock as of ${summary.asOf}, ${summary.laptops} laptops with stock)`);
+      const saved = summary.modified ? new Date(summary.modified).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '';
+      log('success', `Inventory: ${summary.file} read (stock as of ${summary.asOf}${saved ? `, saved ${saved}` : ''}, ${summary.laptops} laptops with stock)`);
     }
     inventoryStatus = { ok: true, ...summary, checkedAt };
     return collection;
@@ -601,11 +605,23 @@ function readInventory() {
   }
 }
 
-// Every hour (between syncs): a new CSV updates the stock right away, without a whole sync.
+// Every 5 minutes (between syncs): a new CSV, or the day's CSV saved over with new counts, updates the stock right
+// away, without a whole sync. Only the folder is looked at until the file changes.
 async function checkInventory() {
   if (activeSync) return;
   const fileOf = (status) => (status && status.ok ? `${status.file}|${status.modified}` : '');
   const before = fileOf(inventoryStatus);
+  if (before && settings.stockSource !== 'laptopdb' && settings.inventoryFolder) {
+    let newest = null;
+    try { newest = findNewestCsv(settings.inventoryFolder); } catch { /* readInventory reports it */ }
+    if (newest) {
+      if (`${path.basename(newest.file)}|${newest.modified}` === before) {
+        inventoryStatus = { ...inventoryStatus, checkedAt: new Date().toISOString() };
+        return;
+      }
+      if (Date.now() - newest.modified < INVENTORY_SETTLE_MS) return;
+    }
+  }
   const collection = readInventory();
   pushState();
   if (!collection || (before && before === fileOf(inventoryStatus))) return;

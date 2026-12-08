@@ -1,6 +1,7 @@
 // Branch stock from the inventory CSV uploaded to the server PC (Z:): "Stock Status - YYYYMMDD.csv", one row per
 // branch and item: Branch, Item Code, Item Description, Qty. The newest file (by the date in its name) is read on
-// every sync and every hour, and replaces LAPTOP DB's branch stock columns (database.js). A demo unit
+// every sync, and again whenever it is saved over (the same day's file is updated every hour, 8 am to 11 pm; the
+// server looks every few minutes), and replaces LAPTOP DB's branch stock columns (database.js). A demo unit
 // ("LAP-… - DEMO" / "LAP-… - D") counts as a unit of its laptop. Units of 0 or less are left out.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -94,25 +95,28 @@ function readInventoryCsv(folder) {
   const name = path.basename(newest.file);
   const rows = [...laptops.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, laptop], index) => ({
     id: `item_${String(index + 1).padStart(5, '0')}`,
-    data: { item_key: key, item: laptop.item, stock: JSON.stringify(laptop.stock), as_of: newest.asOf, file: name }
+    data: { item_key: key, item: laptop.item, stock: JSON.stringify(laptop.stock), as_of: newest.asOf, file: name, updated: newest.modified ? new Date(newest.modified).toISOString() : '' }
   }));
   return {
-    collection: { collection: 'inventory_stock', columns: ['item_key', 'item', 'stock', 'as_of', 'file'], rows },
+    collection: { collection: 'inventory_stock', columns: ['item_key', 'item', 'stock', 'as_of', 'file', 'updated'], rows },
     summary: { file: name, asOf: newest.asOf, modified: newest.modified, laptops: rows.length, branches }
   };
 }
 
-// inventory_stock rows → Map(itemKey → { BRANCH: units }) and the file's date ('' when there are none).
+// inventory_stock rows → Map(itemKey → { BRANCH: units }), the file's date and when it was last saved ('' when
+// there are none).
 function inventoryStock(rows = []) {
   const byItem = new Map();
   let asOf = '';
+  let updatedAt = '';
   for (const row of rows) {
     let stock = {};
     try { stock = JSON.parse(row.stock || '{}') || {}; } catch { /* a broken row has no stock */ }
     byItem.set(clean(row.item_key), stock);
     if (row.as_of && row.as_of > asOf) asOf = row.as_of;
+    if (row.updated && row.updated > updatedAt) updatedAt = row.updated;
   }
-  return { byItem, asOf };
+  return { byItem, asOf, updatedAt };
 }
 
 module.exports = { FILE_PATTERN, itemKey, findNewestCsv, parseInventoryCsv, readInventoryCsv, inventoryStock };

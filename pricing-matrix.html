@@ -128,6 +128,10 @@
     .box .worth b { color: var(--green); }
     .box .bundle-name { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 8px; font-weight: 700; }
     .box .bundle-name b { color: var(--blue); text-align: right; word-break: break-word; }
+    .box .free-label { margin: 2px 0 6px; color: var(--muted); font-size: 11px; font-weight: 800; letter-spacing: .04em; }
+    .box .free-list { margin-bottom: 2px; }
+    .box .free-list li span { flex: 1; }
+    .box .free-list li em { font-style: normal; color: var(--muted); font-size: 11.5px; font-weight: 700; white-space: nowrap; }
     .box .muted { color: var(--muted); font-size: 12px; }
     .dates { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-weight: 700; }
     .dates .arrow { color: var(--soft); }
@@ -482,10 +486,13 @@
 
     var side = "";
     var worth = promo.terms && promo.terms.bundleWorth;
-    if (promo.freebies.length || worth || promo.bundle) {
-      side += '<div class="card box"><h3><i class="bi bi-box2-heart" style="color:var(--blue)"></i> ' + (promo.freebies.length ? "Bundle freebies" : "Bundle") + "</h3>"
+    // The bundle's FREE items from SET OF BUNDLE2 (each with its worth), listed under its name.
+    var free = promo.bundleFree || [];
+    if (promo.freebies.length || worth || promo.bundle || free.length) {
+      side += '<div class="card box"><h3><i class="bi bi-box2-heart" style="color:var(--blue)"></i> ' + (promo.freebies.length || free.length ? "Bundle freebies" : "Bundle") + "</h3>"
         // The bundle's name (BUNDLE CODE in the price matrix).
         + (promo.bundle ? '<div class="bundle-name"><span>Bundle</span><b>' + esc(promo.bundle) + "</b></div>" : "")
+        + (free.length ? '<div class="free-label">FREE:</div><ul class="free-list">' + free.map(function (f) { return '<li><i class="bi bi-gift-fill"></i><span>' + esc(f.name) + "</span>" + (f.worth ? "<em>" + peso(f.worth) + "</em>" : "") + "</li>"; }).join("") + "</ul>" : "")
         + (promo.freebies.length ? "<ul>" + promo.freebies.map(function (f) { return '<li><i class="bi bi-check-circle-fill"></i><span>' + esc(f) + "</span></li>"; }).join("") + "</ul>" : "")
         + (worth ? '<div class="worth"' + (promo.freebies.length ? "" : ' style="margin-top:0;padding-top:0;border-top:0"') + "><span>Total worth</span><b>" + peso(worth) + "</b></div>" : "") + "</div>";
     }

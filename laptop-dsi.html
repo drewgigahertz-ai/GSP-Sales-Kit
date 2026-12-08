@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Laptop DSI</title>
+  <!--
+    LAPTOP DSI tab: laptop inventory and sellout per branch and per laptop, for every branch. Inventory: the inventory
+    CSV's stock now (Stock Status - YYYYMMDD.csv on the server). Sellout: the DB sheet's SELLOUT rows in the chosen
+    dates. DSI (days of stock): inventory ÷ the average units sold per day in those dates. Filters: dates, item,
+    branch, brand, CPU, GPU and segmentation (LAPTOP DB). Fed by laptop-dsi.js through window messages.
+  -->
+  <link href="./node_modules/bootstrap-icons/font/bootstrap-icons.css" rel="stylesheet">
+  <link href="./node_modules/@fontsource/plus-jakarta-sans/400.css" rel="stylesheet">
+  <link href="./node_modules/@fontsource/plus-jakarta-sans/600.css" rel="stylesheet">
+  <link href="./node_modules/@fontsource/plus-jakarta-sans/700.css" rel="stylesheet">
+  <link href="./node_modules/@fontsource/plus-jakarta-sans/800.css" rel="stylesheet">
+  <style>
+    :root { --ink: #0f172a; --muted: #64748b; --soft: #94a3b8; --line: #e2e8f0; --bg: #eef2f8; --card: #fff; --navy: #0012b3; --blue: #0026e6; --amber: #b45309; --red: #b91c1c; --green: #047857; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: "Plus Jakarta Sans", Arial, sans-serif; font-size: 13px; }
+    button, input { font-family: inherit; }
+    .app { display: grid; grid-template-rows: auto 1fr; height: 100%; }
+    .top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 14px 18px 12px; background: var(--card); border-bottom: 1px solid var(--line); box-shadow: 0 2px 10px rgba(15, 23, 42, .05); }
+    .title { display: flex; align-items: center; gap: 10px; margin-right: 8px; }
+    .title .mark { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: linear-gradient(135deg, var(--navy), #2b5cf2); color: #fff; font-size: 18px; }
+    .title h1 { margin: 0; font-size: 16px; font-weight: 800; letter-spacing: .4px; color: var(--navy); }
+    .title small { display: block; color: var(--muted); font-size: 11.5px; font-weight: 600; }
+    .dates { display: flex; align-items: center; gap: 6px; color: var(--muted); font-weight: 700; font-size: 12px; }
+    .dates input { padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 12px; font-weight: 600; color: var(--ink); }
+    .quick { display: flex; gap: 4px; }
+    .quick button, .reset { padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; background: #fff; font-size: 11.5px; font-weight: 700; color: #1e293b; cursor: pointer; }
+    .quick button:hover, .reset:hover { border-color: var(--blue); }
+    .quick button.on { background: var(--navy); border-color: var(--navy); color: #fff; }
+    .search { position: relative; flex: 1 1 260px; max-width: 420px; }
+    .search i { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--soft); }
+    .search input { width: 100%; padding: 8px 10px 8px 32px; border: 1.5px solid #cbd5e1; border-radius: 10px; font-size: 13px; outline: none; background: #f8fafc; }
+    .search input:focus { border-color: var(--blue); background: #fff; }
+    .filters { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .pick { position: relative; }
+    .pick > button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; font-size: 12px; font-weight: 700; color: var(--ink); cursor: pointer; }
+    .pick > button b { color: var(--muted); font-weight: 600; }
+    .pick.set > button { border-color: var(--navy); background: #eef2ff; }
+    .pick .panel { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; width: 280px; max-height: 360px; display: none; flex-direction: column; background: #fff; border: 1px solid #cbd5e1; border-radius: 10px; box-shadow: 0 16px 36px rgba(15, 23, 42, .18); }
+    .pick.open .panel { display: flex; }
+    .panel input { margin: 8px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 7px; font-size: 12px; }
+    .panel .opts { overflow: auto; padding: 0 6px 6px; }
+    .panel label { display: flex; gap: 8px; align-items: center; padding: 5px 6px; border-radius: 6px; font-size: 12px; cursor: pointer; }
+    .panel label:hover { background: #f1f5f9; }
+    .panel .all { font-weight: 800; border-bottom: 1px solid var(--line); border-radius: 0; margin-bottom: 2px; }
+    .note { color: var(--muted); font-size: 11.5px; font-weight: 600; margin-left: auto; }
+    .body { overflow: auto; padding: 14px 18px 18px; }
+    .totals { display: grid; grid-template-columns: repeat(4, minmax(140px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .tile { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
+    .tile span { display: block; color: var(--muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; }
+    .tile b { font-size: 22px; font-weight: 800; color: var(--navy); }
+    .tables { display: grid; grid-template-columns: minmax(320px, 2fr) minmax(460px, 5fr); gap: 14px; align-items: start; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+    .card h2 { margin: 0; padding: 10px 14px; font-size: 12px; font-weight: 800; letter-spacing: .5px; color: #fff; background: var(--navy); }
+    .scroll { max-height: calc(100vh - 290px); min-height: 220px; overflow: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 7px 10px; border-bottom: 1px solid #f1f5f9; text-align: right; white-space: nowrap; }
+    th:first-child, td:first-child { text-align: left; }
+    td:first-child { white-space: normal; }
+    thead th { position: sticky; top: 0; z-index: 1; background: #f8fafc; color: var(--muted); font-size: 11px; font-weight: 800; text-transform: uppercase; cursor: pointer; user-select: none; }
+    thead th.on { color: var(--navy); }
+    tbody tr:hover { background: #f8fafc; }
+    tbody tr.pickable { cursor: pointer; }
+    tbody tr.chosen { background: #eef2ff; }
+    tfoot td { position: sticky; bottom: 0; background: #f1f5f9; font-weight: 800; }
+    .dsi.high { color: var(--red); font-weight: 800; }
+    .dsi.low { color: var(--green); font-weight: 800; }
+    .muted { color: var(--soft); }
+    .empty { padding: 40px; text-align: center; color: var(--muted); font-weight: 600; }
+    @media (max-width: 1000px) { .tables { grid-template-columns: 1fr; } .totals { grid-template-columns: repeat(2, 1fr); } }
+  </style>
+</head>
+<body>
+<div class="app">
+  <div class="top">
+    <div class="title"><div class="mark"><i class="bi bi-graph-up"></i></div><div><h1>LAPTOP DSI</h1><small>Inventory &amp; sellout · all branches</small></div></div>
+    <div class="dates">
+      <span>Sellout</span><input type="date" id="from"><span>to</span><input type="date" id="to">
+      <div class="quick">
+        <button data-range="7">7 days</button><button data-range="30">30 days</button><button data-range="month">This month</button><button data-range="last">Last month</button>
+      </div>
+    </div>
+    <div class="search"><i class="bi bi-search"></i><input id="search" placeholder="Item description" spellcheck="false"></div>
+    <div class="filters" id="filters">
+      <button class="reset" id="reset"><i class="bi bi-arrow-counterclockwise"></i> Clear filters</button>
+      <span class="note" id="note"></span>
+    </div>
+  </div>
+  <div class="body" id="body"><div class="empty">Loading…</div></div>
+</div>
+<script>
+(function () {
+  const FILTERS = [['branch', 'Branch'], ['brand', 'Brand'], ['cpu', 'CPU'], ['gpu', 'GPU'], ['segment', 'Segmentation']];
+  let data = null;
+  const chosen = {}; // filter → Set of picked values (empty: all)
+  FILTERS.forEach(([k]) => { chosen[k] = new Set(); });
+  const sort = { branch: ['sellout', -1], item: ['sellout', -1] };
+  const $ = (id) => document.getElementById(id);
+  const fmt = (n) => Number(n || 0).toLocaleString('en-US');
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const toParent = (message) => window.parent.postMessage(message, '*');
+
+  function setRange(kind) {
+    const today = new Date();
+    let from = new Date(today);
+    let to = new Date(today);
+    if (kind === 'month') from = new Date(today.getFullYear(), today.getMonth(), 1);
+    else if (kind === 'last') { from = new Date(today.getFullYear(), today.getMonth() - 1, 1); to = new Date(today.getFullYear(), today.getMonth(), 0); }
+    else from.setDate(today.getDate() - Number(kind) + 1);
+    $('from').value = iso(from);
+    $('to').value = iso(to);
+    document.querySelectorAll('.quick button').forEach((b) => b.classList.toggle('on', b.dataset.range === String(kind)));
+    render();
+  }
+  document.querySelectorAll('.quick button').forEach((b) => b.addEventListener('click', () => setRange(b.dataset.range)));
+  ['from', 'to'].forEach((id) => $(id).addEventListener('change', () => { document.querySelectorAll('.quick button').forEach((b) => b.classList.remove('on')); render(); }));
+  $('search').addEventListener('input', render);
+
+  // A filter's dropdown: the values in the data, each with a tick box, and a search.
+  function buildPickers() {
+    document.querySelectorAll('.pick').forEach((p) => p.remove());
+    const anchor = $('reset');
+    for (const [key, label] of FILTERS) {
+      const values = key === 'branch' ? data.branches : [...new Set(data.items.map((i) => i[key]).filter(Boolean))].sort();
+      const pick = document.createElement('div');
+      pick.className = 'pick';
+      pick.dataset.key = key;
+      pick.innerHTML = `<button type="button">${label} <b></b><i class="bi bi-chevron-down"></i></button><div class="panel"><input placeholder="Search ${label.toLowerCase()}"><div class="opts"></div></div>`;
+      const opts = pick.querySelector('.opts');
+      const paint = () => {
+        const q = pick.querySelector('input').value.trim().toUpperCase();
+        opts.innerHTML = `<label class="all"><input type="checkbox" data-all ${chosen[key].size ? '' : 'checked'}> All</label>` +
+          values.filter((v) => !q || v.toUpperCase().includes(q)).map((v) => `<label><input type="checkbox" value="${esc(v)}" ${chosen[key].has(v) ? 'checked' : ''}> ${esc(v)}</label>`).join('');
+      };
+      pick.querySelector('button').addEventListener('click', (e) => {
+        e.stopPropagation();
+        const open = !pick.classList.contains('open');
+        document.querySelectorAll('.pick.open').forEach((p) => p.classList.remove('open'));
+        if (open) { paint(); pick.classList.add('open'); pick.querySelector('input').focus(); }
+      });
+      pick.querySelector('.panel').addEventListener('click', (e) => e.stopPropagation());
+      pick.querySelector('input').addEventListener('input', paint);
+      opts.addEventListener('change', (e) => {
+        if (e.target.dataset.all !== undefined) chosen[key].clear();
+        else if (e.target.checked) chosen[key].add(e.target.value);
+        else chosen[key].delete(e.target.value);
+        paint();
+        render();
+      });
+      anchor.before(pick);
+    }
+  }
+  document.addEventListener('click', () => document.querySelectorAll('.pick.open').forEach((p) => p.classList.remove('open')));
+  $('reset').addEventListener('click', () => { FILTERS.forEach(([k]) => chosen[k].clear()); $('search').value = ''; render(); });
+
+  // Days of stock: inventory ÷ units sold per day in the dates.
+  function dsi(inventory, sold, days) {
+    if (!sold) return inventory ? '<span class="muted">no sales</span>' : '<span class="muted">—</span>';
+    const value = inventory / (sold / days);
+    const cls = value > 90 ? 'high' : value < 30 ? 'low' : '';
+    return `<span class="dsi ${cls}">${fmt(Math.round(value))}</span>`;
+  }
+
+  function table(kind, title, rows, days, firstLabel) {
+    const [col, dir] = sort[kind];
+    rows.sort((a, b) => (col === 'name' ? a.name.localeCompare(b.name) : (a[col] - b[col]) || a.name.localeCompare(b.name)) * dir);
+    const inv = rows.reduce((s, r) => s + r.inventory, 0);
+    const sold = rows.reduce((s, r) => s + r.sellout, 0);
+    const head = [['name', firstLabel], ['inventory', 'Inventory'], ['sellout', 'Sellout'], ['dsi', 'DSI (days)']]
+      .map(([k, l]) => `<th data-kind="${kind}" data-col="${k}" class="${k === col ? 'on' : ''}">${l}${k === col ? (dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('');
+    const body = rows.map((r) => `<tr class="${kind === 'branch' ? 'pickable' : ''} ${kind === 'branch' && chosen.branch.has(r.name) ? 'chosen' : ''}" data-branch="${kind === 'branch' ? esc(r.name) : ''}"><td>${esc(r.name)}</td><td>${fmt(r.inventory)}</td><td>${fmt(r.sellout)}</td><td>${dsi(r.inventory, r.sellout, days)}</td></tr>`).join('');
+    return `<div class="card"><h2>${title}</h2><div class="scroll"><table><thead><tr>${head}</tr></thead><tbody>${body || '<tr><td colspan="4" class="empty">Nothing matches</td></tr>'}</tbody>` +
+      `<tfoot><tr><td>Total</td><td>${fmt(inv)}</td><td>${fmt(sold)}</td><td>${dsi(inv, sold, days)}</td></tr></tfoot></table></div></div>`;
+  }
+
+  function render() {
+    if (!data) return;
+    document.querySelectorAll('.pick').forEach((p) => {
+      const set = chosen[p.dataset.key];
+      p.classList.toggle('set', set.size > 0);
+      p.querySelector('b').textContent = set.size ? (set.size === 1 ? [...set][0] : `${set.size} picked`) : 'All';
+    });
+    const from = $('from').value;
+    const to = $('to').value;
+    const days = Math.max(1, Math.round((new Date(`${to}T00:00:00`) - new Date(`${from}T00:00:00`)) / 86400000) + 1);
+    const q = $('search').value.trim().toUpperCase().split(/\s+/).filter(Boolean);
+    const okItem = (item) => item && FILTERS.every(([k]) => k === 'branch' || !chosen[k].size || chosen[k].has(item[k])) && q.every((w) => item.name.toUpperCase().includes(w));
+    const okBranch = (b) => !chosen.branch.size || chosen.branch.has(b);
+    const byBranch = new Map();
+    const byItem = new Map();
+    const add = (map, name, field, n) => { const r = map.get(name) || { name, inventory: 0, sellout: 0 }; r[field] += n; map.set(name, r); };
+    for (const item of data.items) {
+      if (!okItem(item)) continue;
+      for (const [branch, units] of Object.entries(item.stock)) {
+        if (!okBranch(branch)) continue;
+        add(byBranch, branch, 'inventory', units);
+        add(byItem, item.name, 'inventory', units);
+      }
+    }
+    for (const [key, branch, date, units] of data.sellout) {
+      if (date < from || date > to || !okBranch(branch)) continue;
+      const item = data.byKey[key];
+      if (!okItem(item)) continue;
+      add(byBranch, branch, 'sellout', units);
+      add(byItem, item.name, 'sellout', units);
+    }
+    const branchRows = [...byBranch.values()].map((r) => ({ ...r, dsi: r.sellout ? r.inventory / (r.sellout / days) : (r.inventory ? 1e9 : -1) }));
+    const itemRows = [...byItem.values()].map((r) => ({ ...r, dsi: r.sellout ? r.inventory / (r.sellout / days) : (r.inventory ? 1e9 : -1) }));
+    const inv = branchRows.reduce((s, r) => s + r.inventory, 0);
+    const sold = branchRows.reduce((s, r) => s + r.sellout, 0);
+    $('body').innerHTML =
+      `<div class="totals"><div class="tile"><span>Inventory now</span><b>${fmt(inv)}</b></div><div class="tile"><span>Sellout (${days} day${days > 1 ? 's' : ''})</span><b>${fmt(sold)}</b></div>` +
+      `<div class="tile"><span>Sold per day</span><b>${(sold / days).toLocaleString('en-US', { maximumFractionDigits: 1 })}</b></div><div class="tile"><span>DSI (days)</span><b>${sold ? fmt(Math.round(inv / (sold / days))) : '—'}</b></div></div>` +
+      `<div class="tables">${table('branch', 'BY BRANCH', branchRows, days, 'Branch')}${table('item', 'BY LAPTOP', itemRows, days, 'Item description')}</div>`;
+    $('body').querySelectorAll('th').forEach((th) => th.addEventListener('click', () => {
+      const s = sort[th.dataset.kind];
+      if (s[0] === th.dataset.col) s[1] = -s[1]; else { s[0] = th.dataset.col; s[1] = th.dataset.col === 'name' ? 1 : -1; }
+      render();
+    }));
+    // A branch row picks that branch (again: all branches), like clicking a branch in the report.
+    $('body').querySelectorAll('tr.pickable').forEach((tr) => tr.addEventListener('click', () => {
+      const b = tr.dataset.branch;
+      if (chosen.branch.size === 1 && chosen.branch.has(b)) chosen.branch.clear(); else { chosen.branch.clear(); chosen.branch.add(b); }
+      render();
+    }));
+  }
+
+  window.addEventListener('message', (event) => {
+    if (event.source !== window.parent || !event.data || event.data.channel !== 'saleskit-dsi-data') return;
+    const first = !data;
+    data = event.data;
+    data.byKey = Object.fromEntries(data.items.map((i) => [i.key, i]));
+    const stock = data.stockAsOf ? `Inventory as of ${data.stockAsOf}` : 'Inventory from LAPTOP DB (no stock file read yet)';
+    $('note').textContent = `${stock} · sellout from the DB sheet${data.lastSale ? `, latest ${data.lastSale}` : ''}`;
+    buildPickers();
+    if (first) setRange('month'); else render();
+  });
+
+  // The app's Ctrl+1…9 tab shortcuts work here too.
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && /^Digit[1-9]$/.test(e.code)) {
+      e.preventDefault();
+      toParent({ channel: 'saleskit-dsi-hotkey', keys: { ctrl: true, shift: false, alt: false, code: e.code } });
+    }
+  });
+  toParent({ channel: 'saleskit-dsi-ready' });
+})();
+</script>
+</body>
+</html>

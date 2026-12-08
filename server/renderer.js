@@ -143,7 +143,8 @@ function renderProgress(progress) {
   $('syncProgressText').textContent = text;
 }
 
-// "Stock Status - 20261120.csv · stock as of Nov 20, 2026 · 431 laptops with stock", or why it was not read.
+// "Stock Status - 20261120.csv · stock as of Nov 20, 2026 · saved 11:00 PM · 431 laptops with stock", or why it was
+// not read.
 function renderInventory() {
   const box = $('inventoryStatus');
   const info = state.inventory;
@@ -157,7 +158,8 @@ function renderInventory() {
     box.textContent = 'Read at the next sync.';
   } else if (info.ok) {
     box.classList.add('ok');
-    box.textContent = `${info.file} · stock as of ${day(info.asOf)} · ${info.laptops} laptops with stock · ${info.branches.length} branches`;
+    const saved = info.modified ? ` · saved ${new Date(info.modified).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : '';
+    box.textContent = `${info.file} · stock as of ${day(info.asOf)}${saved} · ${info.laptops} laptops with stock · ${info.branches.length} branches`;
   } else {
     box.classList.add('problem');
     box.textContent = `Not read: ${info.error}.${info.lastFile ? ` Still using ${info.lastFile} (stock as of ${day(info.lastAsOf)}).` : ''}`;

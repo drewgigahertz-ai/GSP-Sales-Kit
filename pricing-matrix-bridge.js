@@ -46,6 +46,14 @@
 
   function build(data) {
     const extras = data.pricingExtras || {};
+    // The bundle's freebies from SET OF BUNDLE2 (bundleSets, server 1.0.89), by its BUNDLE CODE; "BUND1013 SET B" not
+    // listed as it is falls back to BUND1013.
+    const sets = data.bundleSets || {};
+    const bundleFree = (bundle) => {
+      const code = key(bundle);
+      if (!code) return [];
+      return sets[code] || sets[(code.match(/^BUND\s*\d+/) || [''])[0].replace(/\s+/g, '')] || [];
+    };
     const extraOf = (kind, item, promo) => extras[`${kind}|${key(item)}|${key(promo === 'NO PROMO' ? '' : promo)}`] || null;
     const laptopDb = new Map((data.laptopDatabase || []).map((laptop) => [key(laptop.item), laptop]));
     const products = [];
@@ -94,6 +102,7 @@
             branches: String(row.branch || '').split(',').map(key).filter(Boolean),
             freebies,
             bundle: bundleOf(row, title),
+            bundleFree: bundleFree(bundleOf(row, title)),
             terms: termsOf(row),
             start: start || '',
             end: end || '',

@@ -6,6 +6,21 @@
   // A version with nothing for the laptops gets no entry (the window then does not open by itself for it).
   const RELEASES = [
     {
+      version: '1.0.57',
+      date: 'December 8, 2026',
+      changes: [
+        'Reco Table: "Stock as of" now shows the time the stock file was last updated too (for example Dec 8, 2026, 11:00 PM), since the stock is updated every hour.',
+        'New LAPTOP DSI tab (Ctrl+7): laptop inventory (the latest stock file) and sellout (the DB sheet) per branch and per laptop, with DSI, the days the stock lasts at the current sales pace. Pick the sellout dates (7 days, 30 days, this month, last month or any dates) and filter by item, branch, brand, CPU, GPU and segmentation. Click a branch to see only its laptops; click a column to sort.'
+      ]
+    },
+    {
+      version: '1.0.56',
+      date: 'December 8, 2026',
+      changes: [
+        'Pricing Matrix: the Bundle box now lists what the bundle gives free (from SET OF BUNDLE2 in the price matrix), each item with its worth, under the bundle code (for example BUND1000) and above the Total worth.'
+      ]
+    },
+    {
       version: '1.0.55',
       date: 'December 2, 2026',
       changes: [
